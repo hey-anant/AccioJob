@@ -8,6 +8,11 @@ import type { AppConfig } from './config.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerMatchRoutes } from './routes/matches.js';
+import {
+  getMatchLeaderboard,
+  registerPredictionRoutes,
+  scoreOverPredictions,
+} from './routes/predictions.js';
 import { SimulatorService, type StepBallResult } from './simulator.js';
 import { InMemoryEventBus, WsHub } from './ws.js';
 
@@ -60,6 +65,7 @@ export async function buildApp(
 
   const bus: RealtimeBus = options.bus ?? new InMemoryEventBus();
   const simulator = new SimulatorService(config);
+  simulator.setOnOverScored(scoreOverPredictions);
   const wsHub = new WsHub(bus);
 
   // Serialize once per ball and publish after DB commit
@@ -74,9 +80,25 @@ export async function buildApp(
       seq: result.ball.seq,
       payload,
     });
+
+    if (result.overCompleted || result.inningsEnded || result.cycleReset) {
+      void getMatchLeaderboard(result.ball.matchId, result.ball.cycle)
+        .then((leaderboard) => {
+          bus.publish({
+            matchId: result.ball.matchId,
+            payload: JSON.stringify({
+              type: 'leaderboard',
+              matchId: result.ball.matchId,
+              cycle: result.ball.cycle,
+              leaderboard,
+            }),
+          });
+        })
+        .catch(() => {});
+    }
   });
 
-  simulator.on('restart', (evt: { matchId: string; match: unknown; state: unknown }) => {
+  simulator.on('restart', (evt: { matchId: string; match: { cycle: number }; state: unknown }) => {
     const payload = JSON.stringify({
       type: 'state',
       matchId: evt.matchId,
@@ -84,6 +106,15 @@ export async function buildApp(
       state: evt.state,
     });
     bus.publish({ matchId: evt.matchId, payload });
+    bus.publish({
+      matchId: evt.matchId,
+      payload: JSON.stringify({
+        type: 'leaderboard',
+        matchId: evt.matchId,
+        cycle: evt.match.cycle,
+        leaderboard: [],
+      }),
+    });
   });
 
   simulator.on('match_status', (evt: { matchId: string; match: unknown }) => {
@@ -98,6 +129,7 @@ export async function buildApp(
   await registerHealthRoutes(app);
   await registerAuthRoutes(app, config);
   await registerMatchRoutes(app, config, simulator);
+  await registerPredictionRoutes(app, config);
 
   // Serve built frontend static files when present (single-container production mode)
   const webDistDir = path.resolve(__dirname, '../../web/dist');
