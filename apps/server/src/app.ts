@@ -8,7 +8,13 @@ import { CommentaryService } from './ai/commentary.js';
 import { createAiProvider, type AiProvider } from './ai/provider.js';
 import { generateAndPublishInningsSummary } from './ai/summary.js';
 import type { AppConfig } from './config.js';
-import { InMemorySlidingWindowLimiter, type SlidingWindowLimiter } from './rateLimit.js';
+import { PushNotificationService, registerPushRoutes } from './push.js';
+import {
+  InMemorySlidingWindowLimiter,
+  RedisSlidingWindowLimiter,
+  type SlidingWindowLimiter,
+} from './rateLimit.js';
+import { RedisRealtimeBus } from './redisBus.js';
 import { registerAskRoutes } from './routes/ask.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerChatRoutes } from './routes/chat.js';
@@ -76,10 +82,20 @@ export async function buildApp(
     credentials: true,
   });
 
-  const bus: RealtimeBus = options.bus ?? new InMemoryEventBus();
+  let redisBus: RedisRealtimeBus | null = null;
+  if (!options.bus && config.redisUrl) {
+    redisBus = new RedisRealtimeBus(config.redisUrl);
+    await redisBus.connect();
+  }
+
+  const bus: RealtimeBus = options.bus ?? redisBus ?? new InMemoryEventBus();
   const ai: AiProvider = options.ai ?? createAiProvider(config);
   const limiter: SlidingWindowLimiter =
-    options.limiter ?? new InMemorySlidingWindowLimiter();
+    options.limiter ??
+    (redisBus
+      ? new RedisSlidingWindowLimiter(redisBus.getClient())
+      : new InMemorySlidingWindowLimiter());
+  const pushService = new PushNotificationService(config);
   const simulator = new SimulatorService(config);
   simulator.setOnOverScored(scoreOverPredictions);
   const commentaryService = new CommentaryService(ai, bus);
@@ -99,6 +115,10 @@ export async function buildApp(
     });
 
     commentaryService.enqueue(result.ball);
+
+    if (result.ball.isWicket) {
+      void pushService.notifyWicket(result.ball).catch(() => {});
+    }
 
     if (result.inningsEnded) {
       void generateAndPublishInningsSummary({
@@ -162,6 +182,7 @@ export async function buildApp(
   await registerPredictionRoutes(app, config);
   await registerChatRoutes(app, config, { ai, limiter, bus });
   await registerAskRoutes(app, config, { ai });
+  await registerPushRoutes(app, pushService);
 
   // Serve built frontend static files when present (single-container production mode)
   const webDistDir = path.resolve(__dirname, '../../web/dist');
@@ -190,6 +211,9 @@ export async function buildApp(
     commentaryService.stop();
     await simulator.stop();
     await wsHub.close();
+    if (redisBus) {
+      await redisBus.close();
+    }
   });
 
   if (options.startSimulator) {

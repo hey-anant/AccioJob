@@ -10,8 +10,10 @@ import { Header } from './components/Header';
 import { MomentumWorm } from './components/MomentumWorm';
 import { OverRail } from './components/OverRail';
 import { PredictPanel } from './components/PredictPanel';
+import { PushAlertButton } from './components/PushAlertButton';
 import { ScorecardTable } from './components/ScorecardTable';
 import { Scoreboard, StickyMobileScore } from './components/Scoreboard';
+import { VoiceAskButton } from './components/VoiceAskButton';
 import { api } from './lib/api';
 import { MatchWsClient } from './lib/wsClient';
 import { useMatchStore } from './store/useMatchStore';
@@ -137,7 +139,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)] pb-16 lg:pb-6">
-      <Header matchId={MATCH_ID} />
+      <Header matchId={MATCH_ID} pushButton={<PushAlertButton />} />
 
       {snapshot && <StickyMobileScore snapshot={snapshot} />}
 
@@ -185,7 +187,14 @@ export default function App() {
               <PredictPanel matchId={MATCH_ID} snapshot={snapshot} />
             )}
             {mobileTab === 'chat' && <ChatPanel matchId={MATCH_ID} />}
-            {mobileTab === 'ask' && <AskPanel matchId={MATCH_ID} />}
+            {mobileTab === 'ask' && (
+              <AskPanel
+                matchId={MATCH_ID}
+                voiceButton={(onTranscript) => (
+                  <VoiceAskButton onTranscript={onTranscript} />
+                )}
+              />
+            )}
             {mobileTab === 'table' && <ScorecardTable snapshot={snapshot} />}
           </div>
 
@@ -234,7 +243,12 @@ export default function App() {
 
             <div className="lg:col-span-3 space-y-4">
               <ChatPanel matchId={MATCH_ID} />
-              <AskPanel matchId={MATCH_ID} />
+              <AskPanel
+                matchId={MATCH_ID}
+                voiceButton={(onTranscript) => (
+                  <VoiceAskButton onTranscript={onTranscript} />
+                )}
+              />
             </div>
           </div>
         </main>
