@@ -1,32 +1,15 @@
-import { EventEmitter } from 'node:events';
 import type { IncomingMessage } from 'node:http';
 import type { Server as HttpServer } from 'node:http';
 import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { prisma } from './db.js';
-import { toBallEvent } from './simulator.js';
+import type { RealtimeEnvelope } from './realtimeBus.js';
+import { toBallEvent } from './simulator/mappers.js';
 
-export const MAX_WS_BUFFERED_BYTES = 1024 * 1024; // 1 MiB backpressure limit
+export { InMemoryEventBus, type RealtimeBus, type RealtimeEnvelope } from './realtimeBus.js';
+
+export const MAX_WS_BUFFERED_BYTES = 1024 * 1024;
 export const HEARTBEAT_INTERVAL_MS = 15_000;
-
-export interface RealtimeEnvelope {
-  matchId: string;
-  seq?: number;
-  payload: string;
-}
-
-export class InMemoryEventBus extends EventEmitter {
-  publish(envelope: RealtimeEnvelope): void {
-    this.emit('message', envelope);
-  }
-
-  onMessage(listener: (envelope: RealtimeEnvelope) => void): () => void {
-    this.on('message', listener);
-    return () => {
-      this.off('message', listener);
-    };
-  }
-}
 
 interface WsClient {
   ws: WebSocket;
@@ -56,19 +39,12 @@ export class WsHub {
   attach(server: HttpServer): void {
     if (this.wss) return;
     this.wss = new WebSocketServer({ server, path: '/ws' });
-
-    this.wss.on('connection', (ws, req) => {
-      void this.handleConnection(ws, req);
-    });
-
-    this.unsubscribeBus = this.bus.onMessage((envelope) => {
-      this.broadcast(envelope);
-    });
-
-    const interval = this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
-    this.heartbeatTimer = setInterval(() => {
-      this.runHeartbeat();
-    }, interval);
+    this.wss.on('connection', (ws, req) => void this.handleConnection(ws, req));
+    this.unsubscribeBus = this.bus.onMessage((env) => this.broadcast(env));
+    this.heartbeatTimer = setInterval(
+      () => this.runHeartbeat(),
+      this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS
+    );
   }
 
   async close(): Promise<void> {
@@ -97,21 +73,27 @@ export class WsHub {
     }
   }
 
-  getClientCount(matchId?: string): number {
-    if (matchId) return this.clientsByMatch.get(matchId)?.size ?? 0;
-    let total = 0;
-    for (const set of this.clientsByMatch.values()) total += set.size;
-    return total;
+  broadcast(envelope: RealtimeEnvelope): void {
+    const set = this.clientsByMatch.get(envelope.matchId);
+    if (!set || set.size === 0) return;
+
+    for (const client of Array.from(set)) {
+      if (client.replaying) {
+        client.buffer.push(envelope);
+        continue;
+      }
+      if (envelope.seq !== undefined) {
+        if (envelope.seq <= client.lastSentSeq) continue;
+        client.lastSentSeq = envelope.seq;
+      }
+      this.safeSend(client, envelope.payload);
+    }
   }
 
   private runHeartbeat(): void {
     for (const [matchId, set] of this.clientsByMatch.entries()) {
       for (const client of set) {
-        if (client.ws.readyState !== WebSocket.OPEN) {
-          this.removeClient(matchId, client);
-          continue;
-        }
-        if (!client.alive) {
+        if (client.ws.readyState !== WebSocket.OPEN || !client.alive) {
           client.ws.terminate();
           this.removeClient(matchId, client);
           continue;
@@ -131,9 +113,7 @@ export class WsHub {
     const set = this.clientsByMatch.get(matchId);
     if (!set) return;
     set.delete(client);
-    if (set.size === 0) {
-      this.clientsByMatch.delete(matchId);
-    }
+    if (set.size === 0) this.clientsByMatch.delete(matchId);
   }
 
   private safeSend(client: WsClient, payload: string): boolean {
@@ -153,23 +133,6 @@ export class WsHub {
     }
     client.ws.send(payload);
     return true;
-  }
-
-  broadcast(envelope: RealtimeEnvelope): void {
-    const set = this.clientsByMatch.get(envelope.matchId);
-    if (!set || set.size === 0) return;
-
-    for (const client of Array.from(set)) {
-      if (client.replaying) {
-        client.buffer.push(envelope);
-        continue;
-      }
-      if (envelope.seq !== undefined) {
-        if (envelope.seq <= client.lastSentSeq) continue;
-        client.lastSentSeq = envelope.seq;
-      }
-      this.safeSend(client, envelope.payload);
-    }
   }
 
   private async handleConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
@@ -205,12 +168,8 @@ export class WsHub {
     ws.on('pong', () => {
       client.alive = true;
     });
-    ws.on('close', () => {
-      this.removeClient(matchId, client);
-    });
-    ws.on('error', () => {
-      this.removeClient(matchId, client);
-    });
+    ws.on('close', () => this.removeClient(matchId, client));
+    ws.on('error', () => this.removeClient(matchId, client));
 
     // 1. Subscribe first so live balls arriving during DB query are buffered
     let set = this.clientsByMatch.get(matchId);
@@ -221,16 +180,12 @@ export class WsHub {
     set.add(client);
 
     try {
-      // 2. Query missed balls after `since`
+      // 2. Query and send missed balls after `since`
       const missed = await prisma.ball.findMany({
-        where: {
-          matchId,
-          seq: { gt: since },
-        },
+        where: { matchId, seq: { gt: since } },
         orderBy: { seq: 'asc' },
       });
 
-      // 3. Send missed balls
       for (const row of missed) {
         if (ws.readyState !== WebSocket.OPEN) return;
         if (row.seq <= client.lastSentSeq) continue;
@@ -245,7 +200,7 @@ export class WsHub {
         client.lastSentSeq = row.seq;
       }
 
-      // 4. Flush buffered live balls without duplicates
+      // 3. Flush buffered live balls without duplicates
       while (client.buffer.length > 0) {
         if (ws.readyState !== WebSocket.OPEN) return;
         const item = client.buffer.shift()!;

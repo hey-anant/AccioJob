@@ -7,13 +7,14 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { CommentaryService } from './ai/commentary.js';
 import { createAiProvider, type AiProvider } from './ai/provider.js';
 import { generateAndPublishInningsSummary } from './ai/summary.js';
-import type { AppConfig } from './config.js';
+import { assertSafeProductionSecrets, type AppConfig } from './config.js';
 import { PushNotificationService, registerPushRoutes } from './push.js';
 import {
   InMemorySlidingWindowLimiter,
   RedisSlidingWindowLimiter,
   type SlidingWindowLimiter,
 } from './rateLimit.js';
+import { InMemoryEventBus, type RealtimeBus } from './realtimeBus.js';
 import { RedisRealtimeBus } from './redisBus.js';
 import { registerAskRoutes } from './routes/ask.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -25,17 +26,13 @@ import {
   registerPredictionRoutes,
   scoreOverPredictions,
 } from './routes/predictions.js';
+import { LOGGER_REDACT_PATHS, registerSecurityMiddleware } from './security.js';
 import { SimulatorService, type StepBallResult } from './simulator.js';
-import { InMemoryEventBus, WsHub } from './ws.js';
+import { WsHub } from './ws.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export interface RealtimeBus {
-  publish: (envelope: { matchId: string; seq?: number; payload: string }) => void;
-  onMessage: (
-    listener: (envelope: { matchId: string; seq?: number; payload: string }) => void
-  ) => () => void;
-}
+export type { RealtimeBus } from './realtimeBus.js';
 
 export interface AppContext {
   app: FastifyInstance;
@@ -46,76 +43,35 @@ export interface AppContext {
   limiter: SlidingWindowLimiter;
 }
 
-export async function buildApp(
-  config: AppConfig,
-  options: {
-    startSimulator?: boolean;
-    bus?: RealtimeBus;
-    ai?: AiProvider;
-    limiter?: SlidingWindowLimiter;
-  } = {}
-): Promise<AppContext> {
-  const app = Fastify({
-    logger: config.nodeEnv !== 'test',
-  });
-
-  // Allow empty body with Content-Type: application/json (e.g. POST /simulate)
-  app.addContentTypeParser(
-    'application/json',
-    { parseAs: 'string' },
-    (_req, body, done) => {
-      const text = typeof body === 'string' ? body.trim() : '';
-      if (!text) {
-        done(null, undefined);
-        return;
-      }
-      try {
-        done(null, JSON.parse(text));
-      } catch (err) {
-        done(err as Error, undefined);
-      }
+function allowEmptyJsonBody(app: FastifyInstance): void {
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = typeof body === 'string' ? body.trim() : '';
+    if (!text) return done(null, undefined);
+    try {
+      done(null, JSON.parse(text));
+    } catch (err) {
+      done(err as Error, undefined);
     }
-  );
-
-  await app.register(cors, {
-    origin: true,
-    credentials: true,
   });
+}
 
-  let redisBus: RedisRealtimeBus | null = null;
-  if (!options.bus && config.redisUrl) {
-    redisBus = new RedisRealtimeBus(config.redisUrl);
-    await redisBus.connect();
-  }
+function wireSimulatorBroadcasts(params: {
+  simulator: SimulatorService;
+  bus: RealtimeBus;
+  commentaryService: CommentaryService;
+  pushService: PushNotificationService;
+  ai: AiProvider;
+}): void {
+  const { simulator, bus, commentaryService, pushService, ai } = params;
 
-  const bus: RealtimeBus = options.bus ?? redisBus ?? new InMemoryEventBus();
-  const ai: AiProvider = options.ai ?? createAiProvider(config);
-  const limiter: SlidingWindowLimiter =
-    options.limiter ??
-    (redisBus
-      ? new RedisSlidingWindowLimiter(redisBus.getClient())
-      : new InMemorySlidingWindowLimiter());
-  const pushService = new PushNotificationService(config);
-  const simulator = new SimulatorService(config);
-  simulator.setOnOverScored(scoreOverPredictions);
-  const commentaryService = new CommentaryService(ai, bus);
-  const wsHub = new WsHub(bus);
-
-  // Serialize once per ball and publish after DB commit
   simulator.on('ball', (result: StepBallResult) => {
-    const payload = JSON.stringify({
-      type: 'ball',
-      ...result.ball,
-      serverTs: Date.now(),
-    });
     bus.publish({
       matchId: result.ball.matchId,
       seq: result.ball.seq,
-      payload,
+      payload: JSON.stringify({ type: 'ball', ...result.ball, serverTs: Date.now() }),
     });
 
     commentaryService.enqueue(result.ball);
-
     if (result.ball.isWicket) {
       void pushService.notifyWicket(result.ball).catch(() => {});
     }
@@ -149,13 +105,10 @@ export async function buildApp(
   });
 
   simulator.on('restart', (evt: { matchId: string; match: { cycle: number }; state: unknown }) => {
-    const payload = JSON.stringify({
-      type: 'state',
+    bus.publish({
       matchId: evt.matchId,
-      match: evt.match,
-      state: evt.state,
+      payload: JSON.stringify({ type: 'state', matchId: evt.matchId, match: evt.match, state: evt.state }),
     });
-    bus.publish({ matchId: evt.matchId, payload });
     bus.publish({
       matchId: evt.matchId,
       payload: JSON.stringify({
@@ -168,13 +121,66 @@ export async function buildApp(
   });
 
   simulator.on('match_status', (evt: { matchId: string; match: unknown }) => {
-    const payload = JSON.stringify({
-      type: 'match_status',
+    bus.publish({
       matchId: evt.matchId,
-      match: evt.match,
+      payload: JSON.stringify({ type: 'match_status', matchId: evt.matchId, match: evt.match }),
     });
-    bus.publish({ matchId: evt.matchId, payload });
   });
+}
+
+async function registerStaticWebClient(app: FastifyInstance): Promise<void> {
+  const webDistDir = path.resolve(__dirname, '../../web/dist');
+  if (!fs.existsSync(webDistDir)) return;
+
+  await app.register(fastifyStatic, { root: webDistDir, prefix: '/', wildcard: false });
+  app.setNotFoundHandler((request, reply) => {
+    if (request.url.startsWith('/api/') || request.url === '/api' || request.url.startsWith('/ws')) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    return reply.sendFile('index.html');
+  });
+}
+
+export async function buildApp(
+  config: AppConfig,
+  options: {
+    startSimulator?: boolean;
+    bus?: RealtimeBus;
+    ai?: AiProvider;
+    limiter?: SlidingWindowLimiter;
+  } = {}
+): Promise<AppContext> {
+  assertSafeProductionSecrets(config);
+
+  const app = Fastify({
+    logger:
+      config.nodeEnv === 'test'
+        ? false
+        : { redact: LOGGER_REDACT_PATHS },
+  });
+
+  allowEmptyJsonBody(app);
+  registerSecurityMiddleware(app, config);
+  await app.register(cors, { origin: true, credentials: true });
+
+  let redisBus: RedisRealtimeBus | null = null;
+  if (!options.bus && config.redisUrl) {
+    redisBus = new RedisRealtimeBus(config.redisUrl);
+    await redisBus.connect();
+  }
+
+  const bus: RealtimeBus = options.bus ?? redisBus ?? new InMemoryEventBus();
+  const ai: AiProvider = options.ai ?? createAiProvider(config);
+  const limiter: SlidingWindowLimiter =
+    options.limiter ??
+    (redisBus ? new RedisSlidingWindowLimiter(redisBus.getClient()) : new InMemorySlidingWindowLimiter());
+  const pushService = new PushNotificationService(config);
+  const simulator = new SimulatorService(config);
+  simulator.setOnOverScored(scoreOverPredictions);
+  const commentaryService = new CommentaryService(ai, bus);
+  const wsHub = new WsHub(bus);
+
+  wireSimulatorBroadcasts({ simulator, bus, commentaryService, pushService, ai });
 
   await registerHealthRoutes(app);
   await registerAuthRoutes(app, config);
@@ -183,27 +189,7 @@ export async function buildApp(
   await registerChatRoutes(app, config, { ai, limiter, bus });
   await registerAskRoutes(app, config, { ai });
   await registerPushRoutes(app, pushService);
-
-  // Serve built frontend static files when present (single-container production mode)
-  const webDistDir = path.resolve(__dirname, '../../web/dist');
-  if (fs.existsSync(webDistDir)) {
-    await app.register(fastifyStatic, {
-      root: webDistDir,
-      prefix: '/',
-      wildcard: false,
-    });
-
-    app.setNotFoundHandler((request, reply) => {
-      if (
-        request.url.startsWith('/api/') ||
-        request.url === '/api' ||
-        request.url.startsWith('/ws')
-      ) {
-        return reply.code(404).send({ error: 'Not found' });
-      }
-      return reply.sendFile('index.html');
-    });
-  }
+  await registerStaticWebClient(app);
 
   wsHub.attach(app.server);
 
@@ -211,9 +197,7 @@ export async function buildApp(
     commentaryService.stop();
     await simulator.stop();
     await wsHub.close();
-    if (redisBus) {
-      await redisBus.close();
-    }
+    if (redisBus) await redisBus.close();
   });
 
   if (options.startSimulator) {

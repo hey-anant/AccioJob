@@ -1,4 +1,6 @@
 export * from './rosters.js';
+export * from './scoringTypes.js';
+export * from './scoringMath.js';
 export * from './scoring.js';
 
 export type UserRole = 'fan' | 'admin';

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { BallEvent, MatchSnapshot } from '@krikbuzz/shared';
-import { AuthModal } from './components/AuthModal';
 import { AskPanel } from './components/AskPanel';
+import { AuthModal } from './components/AuthModal';
 import { BallFeed } from './components/BallFeed';
 import { BottomNav } from './components/BottomNav';
 import { ChatPanel } from './components/ChatPanel';
 import { Header } from './components/Header';
+import { ErrorRetryCard, LoadingSkeleton, OfflineBanner } from './components/MatchStatusViews';
 import { MomentumWorm } from './components/MomentumWorm';
 import { OverRail } from './components/OverRail';
 import { PredictPanel } from './components/PredictPanel';
@@ -19,26 +20,6 @@ import { MatchWsClient } from './lib/wsClient';
 import { useMatchStore } from './store/useMatchStore';
 
 const MATCH_ID = 'demo';
-
-function LoadingSkeleton() {
-  return (
-    <div className="mx-auto max-w-7xl px-3 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 animate-pulse">
-      <div className="lg:col-span-5 space-y-4">
-        <div className="h-48 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-        <div className="h-24 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-        <div className="h-80 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-      </div>
-      <div className="hidden lg:block lg:col-span-4 space-y-4">
-        <div className="h-52 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-        <div className="h-64 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-      </div>
-      <div className="hidden lg:block lg:col-span-3 space-y-4">
-        <div className="h-80 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-        <div className="h-56 rounded-xl bg-[var(--surface)] border border-[var(--border)]" />
-      </div>
-    </div>
-  );
-}
 
 export default function App() {
   const {
@@ -60,70 +41,45 @@ export default function App() {
   } | null>(null);
   const [desktopMainView, setDesktopMainView] = useState<'feed' | 'table'>('feed');
 
-  // Apply light/dark root class
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'light') {
-      root.classList.add('theme-light');
-    } else {
-      root.classList.remove('theme-light');
-    }
+    document.documentElement.classList.toggle('theme-light', theme === 'light');
   }, [theme]);
 
-  // Initial state + leaderboard + chat hydration
   const stateQuery = useQuery({
     queryKey: ['match-state', MATCH_ID],
     queryFn: async () => {
       const data = await api.getState(MATCH_ID);
-      hydrateState({
-        match: data.match,
-        state: data.state,
-        recentBalls: data.recentBalls,
-        lastSeq: data.lastSeq,
-        summaries: data.summaries,
-      });
+      hydrateState(data);
       return data;
     },
     retry: 2,
   });
 
   useEffect(() => {
-    // Hydrate leaderboard & chat silently (non-fatal if endpoint unavailable in early phases)
-    api
-      .getLeaderboard(MATCH_ID)
-      .then((res) => setLeaderboard(res.leaderboard))
-      .catch(() => {});
-    api
-      .getChat(MATCH_ID)
-      .then((res) => setChatMessages(res.messages))
-      .catch(() => {});
+    api.getLeaderboard(MATCH_ID).then((r) => setLeaderboard(r.leaderboard)).catch(() => {});
+    api.getChat(MATCH_ID).then((r) => setChatMessages(r.messages)).catch(() => {});
   }, [setLeaderboard, setChatMessages]);
 
-  // Hydrate offline cache if network fails before initial fetch
   useEffect(() => {
-    if (stateQuery.isError && !snapshot) {
-      try {
-        const cached = localStorage.getItem('krikbuzz_offline_snapshot');
-        if (cached) {
-          const parsed = JSON.parse(cached) as {
-            snapshot: MatchSnapshot;
-            recentBalls: BallEvent[];
-            savedAt: string;
-          };
-          hydrateState({
-            match: parsed.snapshot.match,
-            state: parsed.snapshot,
-            recentBalls: parsed.recentBalls,
-            lastSeq: parsed.snapshot.match.lastSeq,
-          });
-        }
-      } catch {
-        // Ignore
-      }
+    if (!stateQuery.isError || snapshot) return;
+    try {
+      const cached = localStorage.getItem('krikbuzz_offline_snapshot');
+      if (!cached) return;
+      const parsed = JSON.parse(cached) as {
+        snapshot: MatchSnapshot;
+        recentBalls: BallEvent[];
+      };
+      hydrateState({
+        match: parsed.snapshot.match,
+        state: parsed.snapshot,
+        recentBalls: parsed.recentBalls,
+        lastSeq: parsed.snapshot.match.lastSeq,
+      });
+    } catch {
+      // Ignore invalid cache
     }
   }, [stateQuery.isError, snapshot, hydrateState]);
 
-  // Start WebSocket client once initial state is fetched (or fallback after error)
   useEffect(() => {
     if (!stateQuery.isSuccess && !stateQuery.isError) return;
     const client = new MatchWsClient(MATCH_ID);
@@ -144,36 +100,15 @@ export default function App() {
       {snapshot && <StickyMobileScore snapshot={snapshot} />}
 
       {connectionStatus === 'offline' && snapshot && lastUpdatedAt && (
-        <div
-          role="status"
-          className="bg-[var(--surface)] border-b border-[var(--border)] px-4 py-1.5 text-center text-xs text-[var(--muted)]"
-        >
-          Showing cached offline scorecard · Last updated{' '}
-          {new Date(lastUpdatedAt).toLocaleTimeString()}
-        </div>
+        <OfflineBanner lastUpdatedAt={lastUpdatedAt} />
       )}
 
       {stateQuery.isLoading && !snapshot ? (
         <LoadingSkeleton />
       ) : stateQuery.isError && !snapshot ? (
-        <main className="mx-auto max-w-md px-4 py-16 text-center space-y-4">
-          <div className="rounded-xl bg-[var(--surface)] border border-[var(--border)] p-6">
-            <h1 className="text-lg font-bold">Unable to load live match</h1>
-            <p className="text-sm text-[var(--muted)] mt-1">
-              Check your connection and retry to sync the floodlight feed.
-            </p>
-            <button
-              type="button"
-              onClick={() => void stateQuery.refetch()}
-              className="mt-4 min-h-[44px] px-5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-sm font-bold cursor-pointer"
-            >
-              Retry
-            </button>
-          </div>
-        </main>
+        <ErrorRetryCard onRetry={() => void stateQuery.refetch()} />
       ) : snapshot ? (
         <main className="mx-auto max-w-7xl px-3 sm:px-6 py-4">
-          {/* Mobile layout: single active tab */}
           <div className="lg:hidden space-y-3">
             {mobileTab === 'live' && (
               <>
@@ -183,22 +118,17 @@ export default function App() {
                 <BallFeed jumpTarget={jumpTarget} />
               </>
             )}
-            {mobileTab === 'predict' && (
-              <PredictPanel matchId={MATCH_ID} snapshot={snapshot} />
-            )}
+            {mobileTab === 'predict' && <PredictPanel matchId={MATCH_ID} snapshot={snapshot} />}
             {mobileTab === 'chat' && <ChatPanel matchId={MATCH_ID} />}
             {mobileTab === 'ask' && (
               <AskPanel
                 matchId={MATCH_ID}
-                voiceButton={(onTranscript) => (
-                  <VoiceAskButton onTranscript={onTranscript} />
-                )}
+                voiceButton={(onTranscript) => <VoiceAskButton onTranscript={onTranscript} />}
               />
             )}
             {mobileTab === 'table' && <ScorecardTable snapshot={snapshot} />}
           </div>
 
-          {/* Desktop layout: 3 columns */}
           <div className="hidden lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
             <div className="lg:col-span-5 space-y-4">
               <Scoreboard snapshot={snapshot} />
@@ -245,9 +175,7 @@ export default function App() {
               <ChatPanel matchId={MATCH_ID} />
               <AskPanel
                 matchId={MATCH_ID}
-                voiceButton={(onTranscript) => (
-                  <VoiceAskButton onTranscript={onTranscript} />
-                )}
+                voiceButton={(onTranscript) => <VoiceAskButton onTranscript={onTranscript} />}
               />
             </div>
           </div>

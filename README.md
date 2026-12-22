@@ -1,110 +1,83 @@
-# Krikbuzz Live — Floodlight Match Centre
+# Krikbuzz Live
 
-Mobile-first, real-time cricket match centre built with React, TypeScript, Tailwind CSS, Fastify, WebSockets (`ws`), PostgreSQL (Prisma), Redis, and grounded AI guards.
+A real-time cricket match centre that works on mobile and desktop. A live demo match runs automatically every 2.5 seconds with live scores, over predictions, fan chat, and safe AI commentary.
 
-## Architecture
+---
 
-```
-                     ┌────────────────────────┐
-                     │   Browser / PWA Client │
-                     │ React + Zustand + WS   │
-                     └───────────┬────────────┘
-                                 │ HTTP /api/* + WS /ws
-                     ┌───────────▼────────────┐
-                     │  Nginx Load Balancer   │ (in multi-instance Docker Compose)
-                     └─────┬────────────┬─────┘
-                           │            │
-            ┌──────────────▼──┐      ┌──▼──────────────┐
-            │ Fastify App #1  │      │ Fastify App #2  │
-            │ (Advisory Lock  │      │ (Hot Standby    │
-            │  Simulator)     │      │  Simulator)     │
-            └──────┬───────┬──┘      └──┬───────┬──────┘
-                   │       │            │       │
-                   │   ┌───▼────────────▼───┐   │
-                   │   │   Redis Pub/Sub    │   │
-                   │   │  & Sliding Window  │   │
-                   │   └────────────────────┘   │
-                   │                            │
-            ┌──────▼────────────────────────────▼──────┐
-            │       PostgreSQL (Prisma + Row Locks)    │
-            │ users · matches · balls · predictions ·  │
-            │ chat_messages · summaries                │
-            └──────────────────────────────────────────┘
-```
+## What Is Inside
 
-## Features
-
-- **Floodlight Design System**: Night-stadium dark mode (`#0B1020`, `#141B30`, `#C8F135`, `#FF5D5D`, `#8B7CFF`) + WCAG AA light mode (`#F6F4EC`, `#FFFFFF`, `#3F6212`), `Barlow Condensed` tabular score numerals, `Inter` UI typography, 44px touch targets, `aria-live="polite"` ball announcements, and `prefers-reduced-motion` support.
-- **Signature Over Rail & Momentum Worm**: 6-ball rail with wide/no-ball pips, boundary light sweep, coral wicket flash, and clickable/keyboard-navigable runs-per-over worm that jumps to any over in the feed without yanking scroll position.
-- **Continuous Match Simulator**: Runs a 5-over-per-innings fictional match (`demo`: Mumbai Mariners vs Bengaluru Blazers) on a 2.5s cadence with PostgreSQL session advisory lock (`pg_try_advisory_lock`) so only one instance runs the loop, looping forever across incrementing `cycle` numbers while `seq` never resets.
-- **Transactional Over Predictions & Live Leaderboard**: One-tap prediction (`0-5`, `6-10`, `11+`) for the next over, enforced inside the same `SELECT ... FOR UPDATE` row-locked transaction as ball generation so late requests cannot slip in once the first delivery (even a wide or no-ball) lands.
-- **Moderated Live Chat**: 5 messages per 10 seconds sliding-window rate limit (in-memory or Redis Lua script), LLM moderation with 2-second timeout fallback to English/Hindi/Hinglish word-list filter, and HTML output escaping.
-- **Grounded AI (with No-LLM Fallback)**:
-  - **Commentary**: Published separately (`type: "commentary"`) after `type: "ball"`, batched, cached by delivery signature, verified for numbers/names against that ball's data, with template fallback.
-  - **Ask the Match**: LLM maps only to 10 fixed Zod-validated intents; server computes answers from PostgreSQL for the current cycle using deterministic templates.
-  - **Innings Summary**: 3 highlights computed in code, optionally phrased by LLM and verified against exact numbers/names.
-- **Bonuses**: Installable PWA with offline cached scorecard & timestamp, opt-in Web Push wicket alerts, and Web Speech API voice Ask (hidden where unsupported).
-
-## Quick Start (Local Development)
-
-1. Copy environment variables:
-   ```bash
-   cp .env.example .env
-   ```
-2. Start PostgreSQL and Redis:
-   ```bash
-   docker compose up -d postgres redis --wait
-   ```
-3. Install dependencies, generate Prisma client, and run migrations:
-   ```bash
-   npm install
-   npm run prisma:generate
-   DATABASE_URL=postgresql://krikbuzz:krikbuzz@localhost:5433/krikbuzz?schema=public npx prisma migrate deploy --schema=apps/server/prisma/schema.prisma
-   ```
-4. Build and start the single-origin server (serves web app, `/api`, and `/ws` on port `8080`):
-   ```bash
-   npm run build
-   npm start
-   ```
-
-## Environment Variables (`.env.example`)
-
-| Variable | Description |
+| Folder | What It Does |
 | --- | --- |
-| `PORT` | HTTP/WS port (`8080`) |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `REDIS_URL` | Optional Redis URL; enables cross-instance pub/sub and Redis sliding-window rate limits |
-| `JWT_SECRET` | Secret for signing expiring JWT bearer tokens |
-| `JWT_EXPIRES_IN` | Token lifetime (e.g. `7d`) |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | Seeded admin account for `/api/matches/:id/simulate` |
-| `AI_PROVIDER` | `gemini`, `groq`, or `none` |
-| `AI_MODEL` | Free-tier model ID (defaults to `gemini-3.5-flash-lite` or `llama-3.1-8b-instant`; paid models are blocked and fall back to the free default) |
-| `AI_API_KEY` | Provider API key; if omitted or empty, system falls back cleanly to deterministic no-LLM behavior |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional static VAPID keys for Web Push wicket notifications |
+| `packages/shared` | Pure cricket scoring rules, over math, and fictional team rosters |
+| `apps/server` | Fastify API, WebSocket live hub, match simulator, AI guards, and tests |
+| `apps/web` | React + Tailwind UI ("Floodlight" dark/light mode), PWA, and WebSocket client |
 
-## Multi-Instance Proof (Docker Compose)
+### Main Features
+- **Live Score & Over Rail**: Big tabular score numbers, 6-ball over slots, extra pips (wide / no-ball), boundary sweep, and wicket flash.
+- **Momentum Worm**: Runs-per-over chart. Tap any over point to jump straight to that over in the feed.
+- **Over Predictions & Leaderboard**: Guess runs in the next over (`0-5`, `6-10`, `11+`). Locks as soon as the first ball of that over arrives.
+- **Moderated Fan Chat**: Max 5 messages per 10 seconds per user. Blocks abuse in English, Hindi, and Hinglish.
+- **Safe Free AI**: Uses only free-tier Gemini or Groq models (or works with zero AI keys using built-in templates). AI never invents scores or numbers.
 
-To prove two application instances share the same match via PostgreSQL advisory lock + Redis pub/sub + Redis rate limits behind Nginx on `http://localhost:8080`:
+---
 
+## Quick Start
+
+### 1. Create your `.env` file
 ```bash
-docker compose --profile scale up --build
+cp .env.example .env
+```
+Open `.env` and set strong values for `JWT_SECRET` and `ADMIN_PASSWORD`.
+If you want AI enabled, set:
+- `AI_PROVIDER=gemini` (or `groq`, or `none`)
+- `AI_MODEL=gemini-3.5-flash-lite` (only free-tier models are allowed)
+- `AI_API_KEY=<your key>`
+
+### 2. Start PostgreSQL and Redis
+```bash
+# If your Docker CLI uses desktop-linux context, add DOCKER_HOST=unix:///var/run/docker.sock
+DOCKER_HOST=unix:///var/run/docker.sock docker compose up -d postgres redis --wait
 ```
 
-## Tests & Load Verification
+### 3. Install, Migrate, Build & Run
+```bash
+npm install
+npm run prisma:generate
+DATABASE_URL=postgresql://krikbuzz:krikbuzz@localhost:5433/krikbuzz?schema=public npx prisma migrate deploy --schema=apps/server/prisma/schema.prisma
+npm run build
+npm start
+```
+Open `http://localhost:8080`.
+
+---
+
+## Run Two Instances With Docker (Scale Test)
+
+Runs 2 app servers behind Nginx, sharing live events and chat limits through Redis:
+```bash
+DOCKER_HOST=unix:///var/run/docker.sock docker compose --profile scale up -d --build
+```
+
+---
+
+## Run Tests
 
 ```bash
-# Unit tests (pure scoring, rate limit, moderation, AI guards)
+# Unit tests (no database needed)
 npm run test:unit
 
-# Full unit + contract test suite (requires PostgreSQL & Redis running)
+# All unit + API contract tests (needs Postgres & Redis running)
 npm test
 
-# 50-client WebSocket load test + forced disconnect & replay (against running server)
+# 50-client WebSocket load test (against running server on port 8080)
 npm run loadtest
 ```
 
-## Stated Assumptions & Decisions
+---
 
-- **5-over demo match format**: Each innings in the seeded `demo` match runs 5 overs (30 legal balls) so a full 2-innings cycle completes in ~2.5–3 minutes, allowing live viewers and evaluators to observe innings transitions, targets, summaries, and cycle resets without waiting hours.
-- **Same-origin single container**: Fastify serves the built Vite SPA (`apps/web/dist`), REST endpoints (`/api/*`), and WebSocket server (`/ws`) on one port so there are no CORS or mixed-origin issues in deployment.
-- **Strict prediction target**: While over `N` is in progress (or over `5` of innings 1 is in progress), only the next upcoming over (`openOver`) is open for prediction, locking atomically on the first delivery of that over.
+## Security & Before Pushing to GitHub
+
+- **`.env` is gitignored** — your API keys, `JWT_SECRET`, and `ADMIN_PASSWORD` never get committed.
+- **Never paste real keys** into `.env.example`, `docker-compose.yml`, or source files.
+- **Gemini API key** is sent in the `x-goog-api-key` header (not in URLs) and redacted from server logs.
+- **Production guard**: when `NODE_ENV=production`, the server refuses to start with weak or placeholder `JWT_SECRET` values.

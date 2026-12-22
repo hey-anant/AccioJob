@@ -1,252 +1,19 @@
 import { EventEmitter } from 'node:events';
-import {
-  DEMO_TEAM_A,
-  DEMO_TEAM_B,
-  computeMatchState,
-  isLegalDelivery,
-  stepMatchState,
-  type BallEvent,
-  type ExtraType,
-  type MatchMeta,
-  type MatchSnapshot,
-  type WicketKind,
-} from '@krikbuzz/shared';
-import type { Ball as PrismaBall, Match as PrismaMatch } from '@prisma/client';
+import { computeMatchState, stepMatchState, type BallEvent, type MatchSnapshot } from '@krikbuzz/shared';
+import type { Match as PrismaMatch } from '@prisma/client';
 import { Client } from 'pg';
 import type { AppConfig } from './config.js';
 import { prisma } from './db.js';
+import { generateNextDelivery } from './simulator/deliveryGenerator.js';
+import { toBallEvent, toMatchMeta } from './simulator/mappers.js';
+
+export { buildTemplateCommentary } from './simulator/commentaryTemplate.js';
+export { generateNextDelivery } from './simulator/deliveryGenerator.js';
+export { toBallEvent, toMatchMeta } from './simulator/mappers.js';
 
 const SIMULATOR_LOCK_KEY = 74291034;
 const TICK_INTERVAL_MS = 2500;
 const LOCK_RETRY_MS = 5000;
-
-export function toBallEvent(row: PrismaBall): BallEvent {
-  return {
-    id: row.id,
-    matchId: row.matchId,
-    seq: row.seq,
-    cycle: row.cycle,
-    innings: row.innings,
-    over: row.over,
-    legalBall: row.legalBall,
-    ballInOver: row.ballInOver,
-    batter: row.batter,
-    nonStriker: row.nonStriker,
-    bowler: row.bowler,
-    runsOffBat: row.runsOffBat,
-    extraType: row.extraType as ExtraType,
-    extraRuns: row.extraRuns,
-    isWicket: row.isWicket,
-    wicketKind: (row.wicketKind as WicketKind) ?? null,
-    dismissedBatter: row.dismissedBatter ?? null,
-    fielder: row.fielder ?? null,
-    commentary: row.commentary ?? null,
-    createdAt: row.createdAt.toISOString(),
-  };
-}
-
-export function toMatchMeta(row: PrismaMatch): MatchMeta {
-  return {
-    id: row.id,
-    title: row.title,
-    teamAName: row.teamAName,
-    teamAShort: row.teamAShort,
-    teamBName: row.teamBName,
-    teamBShort: row.teamBShort,
-    oversPerInnings: row.oversPerInnings,
-    status: row.status,
-    cycle: row.cycle,
-    lastSeq: row.lastSeq,
-    paused: row.paused,
-  };
-}
-
-export function buildTemplateCommentary(ball: {
-  over: number;
-  ballInOver: number;
-  batter: string;
-  bowler: string;
-  runsOffBat: number;
-  extraType: ExtraType;
-  extraRuns: number;
-  isWicket: boolean;
-  wicketKind: WicketKind;
-  fielder: string | null;
-}): string {
-  const prefix = `${ball.over - 1}.${ball.ballInOver}`;
-  if (ball.isWicket) {
-    if (ball.wicketKind === 'bowled') {
-      return `${prefix} WICKET! ${ball.bowler} cleans up ${ball.batter}!`;
-    }
-    if (ball.wicketKind === 'lbw') {
-      return `${prefix} OUT! ${ball.bowler} traps ${ball.batter} plumb in front!`;
-    }
-    if (ball.wicketKind === 'runout') {
-      return `${prefix} RUN OUT! Sharp work by ${ball.fielder ?? 'the fielder'} sends ${ball.batter} back.`;
-    }
-    if (ball.wicketKind === 'stumped') {
-      return `${prefix} STUMPED! ${ball.fielder ?? 'Keeper'} whips the bails off against ${ball.batter}.`;
-    }
-    return `${prefix} WICKET! ${ball.batter} is caught by ${ball.fielder ?? 'the fielder'} off ${ball.bowler}.`;
-  }
-  if (ball.extraType === 'wide') {
-    return `${prefix} Wide ball from ${ball.bowler}, ${ball.extraRuns} extra run${ball.extraRuns > 1 ? 's' : ''}.`;
-  }
-  if (ball.extraType === 'noball') {
-    return `${prefix} No-ball by ${ball.bowler}! ${ball.runsOffBat > 0 ? `${ball.batter} scores ${ball.runsOffBat} off the bat.` : 'Free hit coming up.'}`;
-  }
-  if (ball.extraType === 'bye' || ball.extraType === 'legbye') {
-    const label = ball.extraType === 'bye' ? 'bye' : 'leg bye';
-    return `${prefix} ${ball.extraRuns} ${label}${ball.extraRuns > 1 ? 's' : ''} taken off ${ball.bowler}.`;
-  }
-  if (ball.runsOffBat === 6) {
-    return `${prefix} SIX! ${ball.batter} launches ${ball.bowler} high over the floodlights!`;
-  }
-  if (ball.runsOffBat === 4) {
-    return `${prefix} FOUR! ${ball.batter} threads the gap off ${ball.bowler}.`;
-  }
-  if (ball.runsOffBat === 0) {
-    return `${prefix} Dot ball, ${ball.bowler} keeps ${ball.batter} quiet.`;
-  }
-  return `${prefix} ${ball.batter} takes ${ball.runsOffBat} run${ball.runsOffBat > 1 ? 's' : ''} off ${ball.bowler}.`;
-}
-
-interface GeneratedDelivery {
-  innings: number;
-  over: number;
-  legalBall: boolean;
-  ballInOver: number;
-  batter: string;
-  nonStriker: string;
-  bowler: string;
-  runsOffBat: number;
-  extraType: ExtraType;
-  extraRuns: number;
-  isWicket: boolean;
-  wicketKind: WicketKind;
-  dismissedBatter: string | null;
-  fielder: string | null;
-  commentary: string;
-}
-
-function pickRandom<T>(items: T[], rng: () => number): T {
-  return items[Math.floor(rng() * items.length)]!;
-}
-
-export function generateNextDelivery(
-  state: MatchSnapshot,
-  rng: () => number = Math.random
-): GeneratedDelivery {
-  const inningsNum = state.currentInnings;
-  const inn = state.innings[inningsNum - 1]!;
-  const battingRoster = inningsNum === 1 ? DEMO_TEAM_A : DEMO_TEAM_B;
-  const bowlingRoster = inningsNum === 1 ? DEMO_TEAM_B : DEMO_TEAM_A;
-
-  const lastOver = inn.overSummaries[inn.overSummaries.length - 1];
-  const currentOver =
-    lastOver && !lastOver.completed ? lastOver.over : (lastOver?.over ?? 0) + 1;
-  const legalSoFarInOver =
-    lastOver && !lastOver.completed ? lastOver.legalBalls : 0;
-
-  // Bowler selection: rotate bowlers so nobody bowls consecutive overs
-  let bowler = inn.currentBowler;
-  if (!lastOver || lastOver.completed || !bowler) {
-    const prevOverBowler =
-      lastOver && lastOver.balls.length > 0
-        ? lastOver.balls[lastOver.balls.length - 1]!.bowler
-        : null;
-    const maxOversPerBowler = Math.max(1, Math.ceil(state.match.oversPerInnings / 2));
-    const candidates = bowlingRoster.players
-      .slice(6)
-      .map((p) => p.name)
-      .filter((name) => {
-        if (name === prevOverBowler) return false;
-        const stats = inn.bowlers[name];
-        const oversBowled = stats ? Math.floor(stats.legalBalls / 6) : 0;
-        return oversBowled < maxOversPerBowler;
-      });
-    const pool = candidates.length > 0 ? candidates : bowlingRoster.players.slice(6).map((p) => p.name);
-    bowler = pool[(currentOver - 1) % pool.length] ?? bowlingRoster.players[6]!.name;
-  }
-
-  const striker = inn.striker ?? battingRoster.players[0]!.name;
-  const nonStriker = inn.nonStriker ?? battingRoster.players[1]!.name;
-
-  // Outcome roll
-  const r = rng();
-  let runsOffBat = 0;
-  let extraType: ExtraType = 'none';
-  let extraRuns = 0;
-  let isWicket = false;
-  let wicketKind: WicketKind = null;
-  let dismissedBatter: string | null = null;
-  let fielder: string | null = null;
-
-  if (r < 0.05) {
-    // Wide
-    extraType = 'wide';
-    extraRuns = rng() < 0.15 ? 2 : 1;
-  } else if (r < 0.075) {
-    // No-ball
-    extraType = 'noball';
-    extraRuns = 1;
-    const nbBat = rng();
-    if (nbBat < 0.2) runsOffBat = 4;
-    else if (nbBat < 0.5) runsOffBat = 1;
-  } else if (r < 0.095) {
-    // Bye or legbye
-    extraType = rng() < 0.4 ? 'bye' : 'legbye';
-    extraRuns = rng() < 0.2 ? 2 : 1;
-  } else if (r < 0.16) {
-    // Wicket
-    isWicket = true;
-    const kinds: WicketKind[] = ['caught', 'caught', 'bowled', 'lbw', 'runout', 'stumped'];
-    wicketKind = pickRandom(kinds, rng);
-    dismissedBatter = striker;
-    if (wicketKind === 'caught' || wicketKind === 'runout') {
-      fielder = pickRandom(bowlingRoster.players, rng).name;
-    } else if (wicketKind === 'stumped') {
-      fielder = bowlingRoster.players[1]!.name;
-    }
-  } else if (r < 0.42) {
-    runsOffBat = 0;
-  } else if (r < 0.72) {
-    runsOffBat = 1;
-  } else if (r < 0.84) {
-    runsOffBat = 2;
-  } else if (r < 0.86) {
-    runsOffBat = 3;
-  } else if (r < 0.95) {
-    runsOffBat = 4;
-  } else {
-    runsOffBat = 6;
-  }
-
-  const legalBall = isLegalDelivery(extraType);
-  const ballInOver = legalBall ? legalSoFarInOver + 1 : Math.max(1, legalSoFarInOver + 1);
-
-  const deliveryBase = {
-    innings: inningsNum,
-    over: currentOver,
-    legalBall,
-    ballInOver,
-    batter: striker,
-    nonStriker,
-    bowler,
-    runsOffBat,
-    extraType,
-    extraRuns,
-    isWicket,
-    wicketKind,
-    dismissedBatter,
-    fielder,
-  };
-
-  return {
-    ...deliveryBase,
-    commentary: buildTemplateCommentary(deliveryBase),
-  };
-}
 
 export interface StepBallResult {
   ball: BallEvent;
@@ -315,7 +82,6 @@ export class SimulatorService extends EventEmitter {
 
   private async tryAcquireAndLoop(): Promise<void> {
     if (!this.running) return;
-
     try {
       if (!this.pgClient) {
         this.pgClient = new Client({ connectionString: this.config.databaseUrl });
@@ -325,7 +91,6 @@ export class SimulatorService extends EventEmitter {
         });
         await this.pgClient.connect();
       }
-
       const res = await this.pgClient.query<{ acquired: boolean }>(
         'SELECT pg_try_advisory_lock($1) AS acquired',
         [SIMULATOR_LOCK_KEY]
@@ -339,17 +104,13 @@ export class SimulatorService extends EventEmitter {
     if (this.hasLock) {
       this.scheduleTick();
     } else if (this.running) {
-      this.lockRetryTimer = setTimeout(() => {
-        void this.tryAcquireAndLoop();
-      }, LOCK_RETRY_MS);
+      this.lockRetryTimer = setTimeout(() => void this.tryAcquireAndLoop(), LOCK_RETRY_MS);
     }
   }
 
   private scheduleTick(): void {
     if (!this.running || !this.hasLock) return;
-    this.tickTimer = setTimeout(() => {
-      void this.runTick();
-    }, TICK_INTERVAL_MS);
+    this.tickTimer = setTimeout(() => void this.runTick(), TICK_INTERVAL_MS);
   }
 
   private async runTick(): Promise<void> {
@@ -363,9 +124,7 @@ export class SimulatorService extends EventEmitter {
     } catch (err) {
       console.error('[Simulator] tick error:', err);
     } finally {
-      if (this.running && this.hasLock) {
-        this.scheduleTick();
-      }
+      if (this.running && this.hasLock) this.scheduleTick();
     }
   }
 
@@ -373,9 +132,7 @@ export class SimulatorService extends EventEmitter {
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE`;
       const matchRow = await tx.match.findUnique({ where: { id: matchId } });
-      if (!matchRow) {
-        throw new Error(`Match not found: ${matchId}`);
-      }
+      if (!matchRow) throw new Error(`Match not found: ${matchId}`);
 
       let currentCycle = matchRow.cycle;
       const existingBalls = await tx.ball.findMany({
@@ -402,21 +159,7 @@ export class SimulatorService extends EventEmitter {
           matchId,
           seq: nextSeq,
           cycle: currentCycle,
-          innings: delivery.innings,
-          over: delivery.over,
-          legalBall: delivery.legalBall,
-          ballInOver: delivery.ballInOver,
-          batter: delivery.batter,
-          nonStriker: delivery.nonStriker,
-          bowler: delivery.bowler,
-          runsOffBat: delivery.runsOffBat,
-          extraType: delivery.extraType,
-          extraRuns: delivery.extraRuns,
-          isWicket: delivery.isWicket,
-          wicketKind: delivery.wicketKind,
-          dismissedBatter: delivery.dismissedBatter,
-          fielder: delivery.fielder,
-          commentary: delivery.commentary,
+          ...delivery,
         },
       });
 
@@ -437,11 +180,7 @@ export class SimulatorService extends EventEmitter {
       const inningsEnded = inn.completed ? (ballEvent.innings as 1 | 2) : null;
       const overCompleted =
         overSummary && overSummary.completed
-          ? {
-              innings: ballEvent.innings,
-              over: ballEvent.over,
-              runs: overSummary.runs,
-            }
+          ? { innings: ballEvent.innings, over: ballEvent.over, runs: overSummary.runs }
           : null;
 
       if ((overCompleted || inningsEnded) && this.onOverScored && overSummary) {
@@ -457,13 +196,7 @@ export class SimulatorService extends EventEmitter {
         });
       }
 
-      return {
-        ball: ballEvent,
-        state,
-        cycleReset,
-        overCompleted,
-        inningsEnded,
-      };
+      return { ball: ballEvent, state, cycleReset, overCompleted, inningsEnded };
     });
   }
 
@@ -485,19 +218,13 @@ export class SimulatorService extends EventEmitter {
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE`;
       const matchRow = await tx.match.findUnique({ where: { id: matchId } });
-      if (!matchRow) {
-        throw new Error(`Match not found: ${matchId}`);
-      }
+      if (!matchRow) throw new Error(`Match not found: ${matchId}`);
+
       const updated = await tx.match.update({
         where: { id: matchId },
-        data: {
-          cycle: matchRow.cycle + 1,
-          paused: false,
-          status: 'live',
-        },
+        data: { cycle: matchRow.cycle + 1, paused: false, status: 'live' },
       });
-      const state = computeMatchState(toMatchMeta(updated), []);
-      return { match: updated, state };
+      return { match: updated, state: computeMatchState(toMatchMeta(updated), []) };
     });
   }
 }
