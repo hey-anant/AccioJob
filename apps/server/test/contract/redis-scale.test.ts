@@ -18,6 +18,8 @@ describe('Phase 8 Contract: Multi-Instance Redis Pub/Sub & Rate Limiting', () =>
   const baseConfig = {
     ...loadConfig(),
     nodeEnv: 'test',
+    aiProvider: 'none' as const,
+    aiApiKey: '',
     redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6380',
     adminEmail: 'admin@krikbuzz.live',
     adminPassword: 'AdminPass123!',

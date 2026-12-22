@@ -6,9 +6,15 @@ import {
 } from '../../src/ai/ask.js';
 import { verifyCommentaryLine } from '../../src/ai/commentary.js';
 import {
+  createAiProvider,
+  DEFAULT_FREE_GEMINI_MODEL,
+  DEFAULT_FREE_GROQ_MODEL,
+} from '../../src/ai/provider.js';
+import {
   computeInningsHighlights,
   verifySummaryText,
 } from '../../src/ai/summary.js';
+import { loadConfig } from '../../src/config.js';
 
 const SAMPLE_BALL: BallEvent = {
   id: 'b-1',
@@ -127,5 +133,32 @@ describe('AI Guardrails Unit Tests', () => {
     );
     expect(injection.intent).toBe('unknown');
     expect(answerFromMatchState(injection, state)).toContain('cannot answer');
+  });
+
+  it('enforces free-tier AI models only and downgrades paid model names', () => {
+    const base = loadConfig();
+    const paidGemini = createAiProvider({
+      ...base,
+      aiProvider: 'gemini',
+      aiModel: 'gemini-3.1-pro-preview',
+      aiApiKey: 'test-key',
+    });
+    expect(paidGemini.model).toBe(DEFAULT_FREE_GEMINI_MODEL);
+
+    const freeGemini = createAiProvider({
+      ...base,
+      aiProvider: 'gemini',
+      aiModel: 'gemini-flash-lite-latest',
+      aiApiKey: 'test-key',
+    });
+    expect(freeGemini.model).toBe('gemini-flash-lite-latest');
+
+    const paidGroq = createAiProvider({
+      ...base,
+      aiProvider: 'groq',
+      aiModel: 'some-paid-model',
+      aiApiKey: 'test-key',
+    });
+    expect(paidGroq.model).toBe(DEFAULT_FREE_GROQ_MODEL);
   });
 });

@@ -78,7 +78,7 @@ Mobile-first, real-time cricket match centre built with React, TypeScript, Tailw
 | `JWT_EXPIRES_IN` | Token lifetime (e.g. `7d`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | Seeded admin account for `/api/matches/:id/simulate` |
 | `AI_PROVIDER` | `gemini`, `groq`, or `none` |
-| `AI_MODEL` | Model ID (e.g. `gemini-2.0-flash` or `llama-3.1-8b-instant`) |
+| `AI_MODEL` | Free-tier model ID (defaults to `gemini-3.5-flash-lite` or `llama-3.1-8b-instant`; paid models are blocked and fall back to the free default) |
 | `AI_API_KEY` | Provider API key; if omitted or empty, system falls back cleanly to deterministic no-LLM behavior |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Optional static VAPID keys for Web Push wicket notifications |
 
