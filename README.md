@@ -75,9 +75,4 @@ npm run loadtest
 
 ---
 
-## Security & Before Pushing to GitHub
 
-- **`.env` is gitignored** — your API keys, `JWT_SECRET`, and `ADMIN_PASSWORD` never get committed.
-- **Never paste real keys** into `.env.example`, `docker-compose.yml`, or source files.
-- **Gemini API key** is sent in the `x-goog-api-key` header (not in URLs) and redacted from server logs.
-- **Production guard**: when `NODE_ENV=production`, the server refuses to start with weak or placeholder `JWT_SECRET` values.
