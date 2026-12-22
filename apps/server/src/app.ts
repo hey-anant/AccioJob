@@ -4,9 +4,12 @@ import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { CommentaryService } from './ai/commentary.js';
 import { createAiProvider, type AiProvider } from './ai/provider.js';
+import { generateAndPublishInningsSummary } from './ai/summary.js';
 import type { AppConfig } from './config.js';
 import { InMemorySlidingWindowLimiter, type SlidingWindowLimiter } from './rateLimit.js';
+import { registerAskRoutes } from './routes/ask.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -79,6 +82,7 @@ export async function buildApp(
     options.limiter ?? new InMemorySlidingWindowLimiter();
   const simulator = new SimulatorService(config);
   simulator.setOnOverScored(scoreOverPredictions);
+  const commentaryService = new CommentaryService(ai, bus);
   const wsHub = new WsHub(bus);
 
   // Serialize once per ball and publish after DB commit
@@ -93,6 +97,19 @@ export async function buildApp(
       seq: result.ball.seq,
       payload,
     });
+
+    commentaryService.enqueue(result.ball);
+
+    if (result.inningsEnded) {
+      void generateAndPublishInningsSummary({
+        matchId: result.ball.matchId,
+        cycle: result.ball.cycle,
+        inningsNumber: result.inningsEnded,
+        state: result.state,
+        ai,
+        bus,
+      }).catch(() => {});
+    }
 
     if (result.overCompleted || result.inningsEnded || result.cycleReset) {
       void getMatchLeaderboard(result.ball.matchId, result.ball.cycle)
@@ -144,6 +161,7 @@ export async function buildApp(
   await registerMatchRoutes(app, config, simulator);
   await registerPredictionRoutes(app, config);
   await registerChatRoutes(app, config, { ai, limiter, bus });
+  await registerAskRoutes(app, config, { ai });
 
   // Serve built frontend static files when present (single-container production mode)
   const webDistDir = path.resolve(__dirname, '../../web/dist');
@@ -169,6 +187,7 @@ export async function buildApp(
   wsHub.attach(app.server);
 
   app.addHook('onClose', async () => {
+    commentaryService.stop();
     await simulator.stop();
     await wsHub.close();
   });
