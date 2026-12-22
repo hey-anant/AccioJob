@@ -15,6 +15,7 @@
     "test": "npm run test -w @krikbuzz/server",
     "test:unit": "npm run test:unit -w @krikbuzz/server",
     "test:contract": "npm run test:contract -w @krikbuzz/server",
+    "loadtest": "tsx apps/server/scripts/loadtest.ts",
     "prisma:generate": "npm run prisma:generate -w @krikbuzz/server",
     "prisma:migrate": "npm run prisma:migrate -w @krikbuzz/server"
   },

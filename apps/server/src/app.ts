@@ -8,18 +8,28 @@ import type { AppConfig } from './config.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerMatchRoutes } from './routes/matches.js';
-import { SimulatorService } from './simulator.js';
+import { SimulatorService, type StepBallResult } from './simulator.js';
+import { InMemoryEventBus, WsHub } from './ws.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export interface RealtimeBus {
+  publish: (envelope: { matchId: string; seq?: number; payload: string }) => void;
+  onMessage: (
+    listener: (envelope: { matchId: string; seq?: number; payload: string }) => void
+  ) => () => void;
+}
 
 export interface AppContext {
   app: FastifyInstance;
   simulator: SimulatorService;
+  wsHub: WsHub;
+  bus: RealtimeBus;
 }
 
 export async function buildApp(
   config: AppConfig,
-  options: { startSimulator?: boolean } = {}
+  options: { startSimulator?: boolean; bus?: RealtimeBus } = {}
 ): Promise<AppContext> {
   const app = Fastify({
     logger: config.nodeEnv !== 'test',
@@ -48,7 +58,42 @@ export async function buildApp(
     credentials: true,
   });
 
+  const bus: RealtimeBus = options.bus ?? new InMemoryEventBus();
   const simulator = new SimulatorService(config);
+  const wsHub = new WsHub(bus);
+
+  // Serialize once per ball and publish after DB commit
+  simulator.on('ball', (result: StepBallResult) => {
+    const payload = JSON.stringify({
+      type: 'ball',
+      ...result.ball,
+      serverTs: Date.now(),
+    });
+    bus.publish({
+      matchId: result.ball.matchId,
+      seq: result.ball.seq,
+      payload,
+    });
+  });
+
+  simulator.on('restart', (evt: { matchId: string; match: unknown; state: unknown }) => {
+    const payload = JSON.stringify({
+      type: 'state',
+      matchId: evt.matchId,
+      match: evt.match,
+      state: evt.state,
+    });
+    bus.publish({ matchId: evt.matchId, payload });
+  });
+
+  simulator.on('match_status', (evt: { matchId: string; match: unknown }) => {
+    const payload = JSON.stringify({
+      type: 'match_status',
+      matchId: evt.matchId,
+      match: evt.match,
+    });
+    bus.publish({ matchId: evt.matchId, payload });
+  });
 
   await registerHealthRoutes(app);
   await registerAuthRoutes(app, config);
@@ -75,9 +120,16 @@ export async function buildApp(
     });
   }
 
+  wsHub.attach(app.server);
+
+  app.addHook('onClose', async () => {
+    await simulator.stop();
+    await wsHub.close();
+  });
+
   if (options.startSimulator) {
     await simulator.start();
   }
 
-  return { app, simulator };
+  return { app, simulator, wsHub, bus };
 }

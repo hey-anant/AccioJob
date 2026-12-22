@@ -8,12 +8,11 @@ async function main() {
   await prisma.$connect();
   await seedDatabase(config);
 
-  const { app, simulator } = await buildApp(config, { startSimulator: true });
+  const { app } = await buildApp(config, { startSimulator: true });
   await app.listen({ port: config.port, host: '0.0.0.0' });
   app.log.info(`Krikbuzz Live server listening on 0.0.0.0:${config.port}`);
 
   const shutdown = async () => {
-    await simulator.stop();
     await app.close();
     await prisma.$disconnect();
     process.exit(0);
