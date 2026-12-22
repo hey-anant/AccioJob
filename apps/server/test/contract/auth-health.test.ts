@@ -18,7 +18,8 @@ describe('Phase 1 Contract: Health, Auth, Matches', () => {
   beforeAll(async () => {
     await prisma.$connect();
     await seedDatabase(config);
-    app = await buildApp(config);
+    const ctx = await buildApp(config);
+    app = ctx.app;
   });
 
   afterAll(async () => {

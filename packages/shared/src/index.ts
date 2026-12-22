@@ -1,3 +1,6 @@
+export * from './rosters.js';
+export * from './scoring.js';
+
 export type UserRole = 'fan' | 'admin';
 
 export interface PublicUser {
