@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { createAiProvider, type AiProvider } from './ai/provider.js';
 import type { AppConfig } from './config.js';
+import { InMemorySlidingWindowLimiter, type SlidingWindowLimiter } from './rateLimit.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerChatRoutes } from './routes/chat.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerMatchRoutes } from './routes/matches.js';
 import {
@@ -30,11 +33,18 @@ export interface AppContext {
   simulator: SimulatorService;
   wsHub: WsHub;
   bus: RealtimeBus;
+  ai: AiProvider;
+  limiter: SlidingWindowLimiter;
 }
 
 export async function buildApp(
   config: AppConfig,
-  options: { startSimulator?: boolean; bus?: RealtimeBus } = {}
+  options: {
+    startSimulator?: boolean;
+    bus?: RealtimeBus;
+    ai?: AiProvider;
+    limiter?: SlidingWindowLimiter;
+  } = {}
 ): Promise<AppContext> {
   const app = Fastify({
     logger: config.nodeEnv !== 'test',
@@ -64,6 +74,9 @@ export async function buildApp(
   });
 
   const bus: RealtimeBus = options.bus ?? new InMemoryEventBus();
+  const ai: AiProvider = options.ai ?? createAiProvider(config);
+  const limiter: SlidingWindowLimiter =
+    options.limiter ?? new InMemorySlidingWindowLimiter();
   const simulator = new SimulatorService(config);
   simulator.setOnOverScored(scoreOverPredictions);
   const wsHub = new WsHub(bus);
@@ -130,6 +143,7 @@ export async function buildApp(
   await registerAuthRoutes(app, config);
   await registerMatchRoutes(app, config, simulator);
   await registerPredictionRoutes(app, config);
+  await registerChatRoutes(app, config, { ai, limiter, bus });
 
   // Serve built frontend static files when present (single-container production mode)
   const webDistDir = path.resolve(__dirname, '../../web/dist');
@@ -163,5 +177,5 @@ export async function buildApp(
     await simulator.start();
   }
 
-  return { app, simulator, wsHub, bus };
+  return { app, simulator, wsHub, bus, ai, limiter };
 }
