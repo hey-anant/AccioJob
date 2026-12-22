@@ -1,7 +1,87 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --bg: #0B1020;
+    --surface: #141B30;
+    --surface-elevated: #1B2440;
+    --border: rgba(244, 241, 232, 0.11);
+    --text: #F4F1E8;
+    --muted: #9AA3BD;
+    --accent: #C8F135;
+    --accent-ink: #0B1020;
+    --wicket: #FF5D5D;
+    --boundary: #8B7CFF;
+  }
+
+  html.theme-light {
+    --bg: #F6F4EC;
+    --surface: #FFFFFF;
+    --surface-elevated: #EFECE0;
+    --border: rgba(11, 16, 32, 0.14);
+    --text: #0B1020;
+    --muted: #4A546E;
+    --accent: #3F6212;
+    --accent-ink: #FFFFFF;
+    --wicket: #B91C1C;
+    --boundary: #4F46E5;
+  }
+
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg);
+    color: var(--text);
+    margin: 0;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.font-score {
+  font-family: 'Barlow Condensed', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes floodlight-sweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(120%);
+    opacity: 0;
+  }
+}
+
+@keyframes wicket-flash {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 93, 93, 0);
+  }
+  40% {
+    box-shadow: 0 0 0 4px rgba(255, 93, 93, 0.45);
+  }
+}
+
+.animate-boundary-sweep {
+  animation: floodlight-sweep 750ms ease-out forwards;
+}
+
+.animate-wicket-flash {
+  animation: wicket-flash 900ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-boundary-sweep,
+  .animate-wicket-flash {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
   }
 }

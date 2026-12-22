@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/main.tsx"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/main.tsx","./src/components/AskPanel.tsx","./src/components/AuthModal.tsx","./src/components/BallFeed.tsx","./src/components/BottomNav.tsx","./src/components/ChatPanel.tsx","./src/components/Header.tsx","./src/components/MomentumWorm.tsx","./src/components/OverRail.tsx","./src/components/PredictPanel.tsx","./src/components/Scoreboard.tsx","./src/components/ScorecardTable.tsx","./src/lib/api.ts","./src/lib/wsClient.ts","./src/store/useMatchStore.ts"],"version":"5.9.3"}
