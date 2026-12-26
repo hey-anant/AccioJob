@@ -26,6 +26,11 @@ export function PredictPanel({
   const predKey = `${snapshot.match.cycle}-${open.innings}-${open.over}`;
   const existingPick = myPredictions[predKey];
 
+  const settled = Object.entries(myPredictions)
+    .filter(([, pick]) => pick.points !== null)
+    .slice(-3)
+    .reverse();
+
   async function handlePick(bucket: PredictionBucket) {
     setError(null);
     setFeedback(null);
@@ -117,6 +122,19 @@ export function PredictPanel({
             );
           })}
         </div>
+
+        {settled.length > 0 && (
+          <ul aria-label="Your recent picks" className="text-xs text-[var(--muted)] space-y-1">
+            {settled.map(([key, pick]) => {
+              const [cycle, innings, over] = key.split('-');
+              return (
+                <li key={key}>
+                  Cycle {cycle}, innings {innings}, over {over}: you picked {pick.bucket}, +{pick.points} pts
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
         {feedback && (
           <p className="text-xs font-medium text-[var(--accent)]">{feedback}</p>

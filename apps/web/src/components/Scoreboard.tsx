@@ -30,9 +30,9 @@ export function StickyMobileScore({ snapshot }: { snapshot: MatchSnapshot }) {
           aria-label={`Status ${status}`}
           className={`w-2 h-2 rounded-full ${
             status === 'live'
-              ? 'bg-[#C8F135]'
+              ? 'bg-[var(--accent)]'
               : status === 'reconnecting'
-              ? 'bg-amber-400'
+              ? 'bg-[var(--extra)]'
               : 'bg-[var(--wicket)]'
           }`}
         />
@@ -52,7 +52,7 @@ export function Scoreboard({ snapshot }: { snapshot: MatchSnapshot }) {
   return (
     <section
       aria-label="Live scoreboard"
-      className="rounded-xl bg-[var(--surface)] border border-[var(--border)] p-4 sm:p-5"
+      className="rounded-[20px] bg-[var(--surface)] border border-[var(--border)] p-4 sm:p-6"
     >
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -61,13 +61,13 @@ export function Scoreboard({ snapshot }: { snapshot: MatchSnapshot }) {
               Innings {active.inningsNumber} · {active.battingTeamName}
             </span>
             {snapshot.match.paused && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[var(--extra)] text-[10px]">
                 PAUSED
               </span>
             )}
           </div>
           <div className="mt-1 flex items-baseline gap-3">
-            <span className="font-score text-5xl sm:text-6xl font-extrabold leading-none tracking-tight">
+            <span className="font-score text-7xl sm:text-[112px] font-extrabold leading-none tracking-tight">
               {active.runs}/{active.wickets}
             </span>
             <span className="font-score text-2xl sm:text-3xl font-semibold text-[var(--muted)]">
@@ -95,7 +95,7 @@ export function Scoreboard({ snapshot }: { snapshot: MatchSnapshot }) {
         {snapshot.resultText ? (
           <p className="font-semibold text-[var(--accent)]">{snapshot.resultText}</p>
         ) : active.inningsNumber === 2 && active.target !== null ? (
-          <p className="font-medium">
+          <p className="font-score text-xl sm:text-2xl font-bold">
             Target <span className="font-score text-base font-bold">{active.target}</span> ·{' '}
             <span className="text-[var(--accent)] font-semibold">
               {active.battingTeamShort} need {active.requiredRuns} runs in {active.ballsRemaining}{' '}
@@ -114,6 +114,22 @@ export function Scoreboard({ snapshot }: { snapshot: MatchSnapshot }) {
           </span>
         )}
       </div>
+
+      {active.inningsNumber === 2 && active.target !== null && (
+        <div
+          role="progressbar"
+          aria-label="Chase progress"
+          aria-valuemin={0}
+          aria-valuemax={active.target}
+          aria-valuenow={Math.min(active.runs, active.target)}
+          className="mt-3 h-2 rounded-full bg-[var(--surface-elevated)] overflow-hidden"
+        >
+          <div
+            className="h-full rounded-full bg-[var(--accent)]"
+            style={{ width: `${Math.min(100, (active.runs / active.target) * 100)}%` }}
+          />
+        </div>
+      )}
 
       {/* Crease batters & current bowler */}
       <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm">

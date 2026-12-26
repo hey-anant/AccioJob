@@ -83,10 +83,11 @@ export function AskPanel({
         <input
           id="ask-input"
           type="text"
+          maxLength={300}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={token ? 'Ask score, top scorer, target...' : 'Sign in to ask...'}
-          className="flex-1 min-h-[44px] rounded-lg bg-[var(--bg)] border border-[var(--border)] px-3 text-sm"
+          className="flex-1 min-w-0 min-h-[44px] rounded-lg bg-[var(--bg)] border border-[var(--border)] px-3 text-sm"
         />
         {voiceButton?.((transcript) => {
           setQuestion(transcript);
@@ -95,7 +96,7 @@ export function AskPanel({
         <button
           type="submit"
           disabled={loading}
-          className="min-h-[44px] px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold hover:opacity-95 disabled:opacity-50 cursor-pointer"
+          className="shrink-0 whitespace-nowrap min-h-[44px] px-4 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-bold hover:opacity-95 disabled:opacity-50 cursor-pointer"
         >
           {loading ? '...' : 'Ask'}
         </button>

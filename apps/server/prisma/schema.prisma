@@ -106,6 +106,15 @@ model ChatMessage {
   @@map("chat_messages")
 }
 
+model PushSubscription {
+  endpoint  String   @id
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("push_subscriptions")
+}
+
 model Summary {
   id          String   @id @default(cuid())
   matchId     String   @map("match_id")

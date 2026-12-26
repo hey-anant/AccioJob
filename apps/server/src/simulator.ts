@@ -13,7 +13,7 @@ export { toBallEvent, toMatchMeta } from './simulator/mappers.js';
 
 const SIMULATOR_LOCK_KEY = 74291034;
 const TICK_INTERVAL_MS = 2500;
-const LOCK_RETRY_MS = 5000;
+const LOCK_RETRY_MS = 1000;
 
 export interface StepBallResult {
   ball: BallEvent;
@@ -41,6 +41,7 @@ export class SimulatorService extends EventEmitter {
   private lockRetryTimer: NodeJS.Timeout | null = null;
   private running = false;
   private onOverScored?: OverScoredCallback;
+  private stepQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly config: AppConfig) {
     super();
@@ -84,12 +85,14 @@ export class SimulatorService extends EventEmitter {
     if (!this.running) return;
     try {
       if (!this.pgClient) {
-        this.pgClient = new Client({ connectionString: this.config.databaseUrl });
-        this.pgClient.on('error', () => {
-          this.hasLock = false;
-          this.pgClient = null;
+        const client = new Client({
+          connectionString: this.config.databaseUrl,
+          keepAlive: true,
         });
-        await this.pgClient.connect();
+        client.on('error', () => this.handleLockLost(client));
+        client.on('end', () => this.handleLockLost(client));
+        this.pgClient = client;
+        await client.connect();
       }
       const res = await this.pgClient.query<{ acquired: boolean }>(
         'SELECT pg_try_advisory_lock($1) AS acquired',
@@ -98,23 +101,43 @@ export class SimulatorService extends EventEmitter {
       this.hasLock = Boolean(res.rows[0]?.acquired);
     } catch {
       this.hasLock = false;
+      const broken = this.pgClient;
       this.pgClient = null;
+      void broken?.end().catch(() => {});
     }
 
     if (this.hasLock) {
       this.scheduleTick();
-    } else if (this.running) {
-      this.lockRetryTimer = setTimeout(() => void this.tryAcquireAndLoop(), LOCK_RETRY_MS);
+    } else {
+      this.scheduleLockRetry();
     }
   }
 
-  private scheduleTick(): void {
+  private scheduleLockRetry(): void {
+    if (!this.running) return;
+    if (this.lockRetryTimer) clearTimeout(this.lockRetryTimer);
+    this.lockRetryTimer = setTimeout(() => void this.tryAcquireAndLoop(), LOCK_RETRY_MS);
+  }
+
+  /** The advisory lock dies with its connection, so reconnect and take it again. */
+  private handleLockLost(client: Client): void {
+    if (this.pgClient !== client) return;
+    this.pgClient = null;
+    this.hasLock = false;
+    if (this.tickTimer) clearTimeout(this.tickTimer);
+    this.tickTimer = null;
+    this.scheduleLockRetry();
+  }
+
+  private scheduleTick(delayMs: number = TICK_INTERVAL_MS): void {
     if (!this.running || !this.hasLock) return;
-    this.tickTimer = setTimeout(() => void this.runTick(), TICK_INTERVAL_MS);
+    if (this.tickTimer) clearTimeout(this.tickTimer);
+    this.tickTimer = setTimeout(() => void this.runTick(), delayMs);
   }
 
   private async runTick(): Promise<void> {
     if (!this.running || !this.hasLock) return;
+    const startedAt = Date.now();
     try {
       const match = await prisma.match.findUnique({ where: { id: 'demo' } });
       if (match && !match.paused) {
@@ -124,11 +147,18 @@ export class SimulatorService extends EventEmitter {
     } catch (err) {
       console.error('[Simulator] tick error:', err);
     } finally {
-      if (this.running && this.hasLock) this.scheduleTick();
+      if (this.running && this.hasLock) this.scheduleTick(Math.max(0, TICK_INTERVAL_MS - (Date.now() - startedAt)));
     }
   }
 
-  async stepBall(matchId: string): Promise<StepBallResult> {
+  /** Steps run one at a time so balls are published in seq order. */
+  stepBall(matchId: string): Promise<StepBallResult> {
+    const next = this.stepQueue.then(() => this.runStep(matchId));
+    this.stepQueue = next.catch(() => {});
+    return next;
+  }
+
+  private async runStep(matchId: string): Promise<StepBallResult> {
     return prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE`;
       const matchRow = await tx.match.findUnique({ where: { id: matchId } });
@@ -197,7 +227,7 @@ export class SimulatorService extends EventEmitter {
       }
 
       return { ball: ballEvent, state, cycleReset, overCompleted, inningsEnded };
-    });
+    }, { maxWait: 10_000, timeout: 15_000 });
   }
 
   async pauseMatch(matchId: string): Promise<PrismaMatch> {

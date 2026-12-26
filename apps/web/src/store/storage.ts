@@ -25,9 +25,9 @@ export function saveAuthStorage(data: AuthStorage | null): void {
 
 export function loadSavedTheme(): ThemeMode {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+    return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 

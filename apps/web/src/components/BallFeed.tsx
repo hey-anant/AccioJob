@@ -10,7 +10,7 @@ function badgeStyle(ball: BallEvent): string {
     return 'bg-[var(--boundary)]/20 text-[var(--boundary)] border-[var(--boundary)]';
   }
   if (ball.extraType !== 'none') {
-    return 'bg-amber-500/15 text-amber-300 border-amber-400/40';
+    return 'bg-amber-500/15 text-[var(--extra)] border-[var(--extra)]';
   }
   if (ball.runsOffBat === 0) {
     return 'bg-[var(--bg)] text-[var(--muted)] border-[var(--border)]';

@@ -60,11 +60,15 @@ export function PushAlertButton() {
         applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource,
       });
 
-      await fetch('/api/push/subscribe', {
+      const saved = await fetch('/api/push/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(sub.toJSON()),
       });
+      if (!saved.ok) {
+        await sub.unsubscribe();
+        return;
+      }
       setSubscribed(true);
     } catch {
       // Ignore unsupported/blocked push environments
@@ -80,7 +84,7 @@ export function PushAlertButton() {
       onClick={() => void togglePush()}
       aria-pressed={subscribed}
       title="Opt in to wicket push alerts"
-      className={`hidden sm:inline-flex items-center min-h-[44px] px-3 rounded-lg border text-xs font-medium cursor-pointer ${
+      className={`inline-flex items-center min-h-[44px] px-3 rounded-lg border text-xs font-medium cursor-pointer ${
         subscribed
           ? 'border-[var(--wicket)] bg-[var(--wicket)]/15 text-[var(--wicket)]'
           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'

@@ -15,6 +15,8 @@ const CANNOT_ANSWER = 'The current match data cannot answer that question.';
 
 export function answerFromMatchState(intent: AskIntent, state: MatchSnapshot): string {
   const pickInnings = (hint?: 1 | 2) => state.innings[(hint ?? state.currentInnings) - 1]!;
+  // With no innings named, "top scorer" and "best bowler" mean the whole match.
+  const inScope = (hint?: 1 | 2) => (hint ? [pickInnings(hint)] : [...state.innings]);
 
   switch (intent.intent) {
     case 'current_score': {
@@ -38,20 +40,20 @@ export function answerFromMatchState(intent: AskIntent, state: MatchSnapshot): s
       return `${inn2.battingTeamName} need a required run rate of ${inn2.requiredRunRate.toFixed(2)} (${inn2.requiredRuns ?? 0} runs from ${inn2.ballsRemaining ?? 0} balls).`;
     }
     case 'top_scorer': {
-      const inn = pickInnings(intent.innings);
-      const batters = Object.values(inn.batters).sort((a, b) => b.runs - a.runs || a.balls - b.balls);
-      if (!batters[0]) return CANNOT_ANSWER;
-      const top = batters[0];
-      return `Top scorer in Innings ${inn.inningsNumber} is ${top.name} with ${top.runs} runs off ${top.balls} balls (${top.fours} fours, ${top.sixes} sixes).`;
+      const [best] = inScope(intent.innings)
+        .flatMap((inn) => Object.values(inn.batters).map((p) => ({ p, n: inn.inningsNumber })))
+        .sort((a, b) => b.p.runs - a.p.runs || a.p.balls - b.p.balls);
+      if (!best) return CANNOT_ANSWER;
+      const { p, n } = best;
+      return `Top scorer is ${p.name} with ${p.runs} runs off ${p.balls} balls (${p.fours} fours, ${p.sixes} sixes) in Innings ${n}.`;
     }
     case 'best_bowler': {
-      const inn = pickInnings(intent.innings);
-      const bowlers = Object.values(inn.bowlers).sort(
-        (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded || b.legalBalls - a.legalBalls
-      );
-      if (!bowlers[0]) return CANNOT_ANSWER;
-      const best = bowlers[0];
-      return `Best bowler in Innings ${inn.inningsNumber} is ${best.name} with ${best.wickets}/${best.runsConceded} in ${best.oversText} overs.`;
+      const [best] = inScope(intent.innings)
+        .flatMap((inn) => Object.values(inn.bowlers).map((p) => ({ p, n: inn.inningsNumber })))
+        .sort((a, b) => b.p.wickets - a.p.wickets || a.p.runsConceded - b.p.runsConceded);
+      if (!best) return CANNOT_ANSWER;
+      const { p, n } = best;
+      return `Best bowler is ${p.name} with ${p.wickets}/${p.runsConceded} in ${p.oversText} overs in Innings ${n}.`;
     }
     case 'player_stats': {
       const resolved = findMentionedPlayer(intent.playerName) ?? intent.playerName;

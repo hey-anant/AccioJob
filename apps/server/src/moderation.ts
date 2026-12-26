@@ -54,33 +54,38 @@ const ABUSIVE_WORDS = [
   'लौड़ा',
 ];
 
-function normalizeForFilter(text: string): string {
+const LEET: Record<string, string> = {
+  '@': 'a', '4': 'a', '3': 'e', '1': 'i', '!': 'i', '0': 'o', '$': 's', '5': 's',
+};
+
+function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[@4]/g, 'a')
-    .replace(/[3]/g, 'e')
-    .replace(/[1!]/g, 'i')
-    .replace(/[0]/g, 'o')
-    .replace(/[$5]/g, 's')
-    .replace(/[^a-z0-9\u0900-\u097f\s]/g, ' ');
+    .split(/\s+/)
+    .map((raw) => raw.replace(/^[^a-z0-9@$\u0900-\u097f]+|[^a-z0-9@$\u0900-\u097f]+$/g, ''))
+    .map((word) => (/[a-z]/.test(word) ? word.replace(/[@4310!$5]/g, (c) => LEET[c]!) : word))
+    .join(' ')
+    .split(/[^a-z0-9\u0900-\u097f]+/)
+    .filter(Boolean);
 }
 
 export function isAbusiveByWordList(text: string): boolean {
-  const normalized = normalizeForFilter(text);
-  const tokens = normalized.split(/\s+/).filter(Boolean);
-  for (const token of tokens) {
-    if (ABUSIVE_WORDS.includes(token)) {
-      return true;
+  const tokens = tokenize(text);
+  const candidates = [...tokens];
+  let spelled = '';
+  for (const [i, token] of tokens.entries()) {
+    candidates.push(token.replace(/(.)\1{2,}/g, '$1')); // stretched: "fuuuck"
+    const pair = token + (tokens[i + 1] ?? ''); // split: "behen chod"
+    if (pair.length >= 8) candidates.push(pair);
+    if (token.length === 1) spelled += token; // spelled out: "f u c k"
+    else {
+      candidates.push(spelled);
+      spelled = '';
     }
   }
-  // Also catch joined obfuscated forms of longer slurs
-  const collapsed = normalized.replace(/\s+/g, '');
-  for (const word of ABUSIVE_WORDS) {
-    if (word.length >= 5 && collapsed.includes(word)) {
-      return true;
-    }
-  }
-  return false;
+  candidates.push(spelled);
+  // Whole words only, so "grand innings" is never matched across a word boundary.
+  return candidates.some((word) => ABUSIVE_WORDS.includes(word));
 }
 
 export function escapeHtml(input: string): string {
@@ -97,6 +102,11 @@ export async function moderateChatText(
   ai: AiProvider,
   timeoutMs = 2000
 ): Promise<{ allowed: boolean; reason?: string; method: 'llm' | 'wordlist' }> {
+  // The word list runs first so a prompt-injected "ALLOW" cannot override it.
+  if (isAbusiveByWordList(text)) {
+    return { allowed: false, reason: 'Message rejected by chat moderation', method: 'wordlist' };
+  }
+
   if (ai.isEnabled) {
     const prompt = [
       'You are a strict cricket live-chat moderator.',
@@ -120,14 +130,6 @@ export async function moderateChatText(
       }
     }
     // Timeout or unclear response -> fall back to word-list filter
-  }
-
-  if (isAbusiveByWordList(text)) {
-    return {
-      allowed: false,
-      reason: 'Message rejected by chat moderation',
-      method: 'wordlist',
-    };
   }
 
   return { allowed: true, method: 'wordlist' };

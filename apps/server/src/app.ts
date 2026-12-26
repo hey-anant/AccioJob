@@ -49,8 +49,8 @@ function allowEmptyJsonBody(app: FastifyInstance): void {
     if (!text) return done(null, undefined);
     try {
       done(null, JSON.parse(text));
-    } catch (err) {
-      done(err as Error, undefined);
+    } catch {
+      done(Object.assign(new Error('Invalid JSON body'), { statusCode: 400 }), undefined);
     }
   });
 }
@@ -183,20 +183,24 @@ export async function buildApp(
   wireSimulatorBroadcasts({ simulator, bus, commentaryService, pushService, ai });
 
   await registerHealthRoutes(app);
-  await registerAuthRoutes(app, config);
+  await registerAuthRoutes(app, config, { limiter });
   await registerMatchRoutes(app, config, simulator);
   await registerPredictionRoutes(app, config);
   await registerChatRoutes(app, config, { ai, limiter, bus });
-  await registerAskRoutes(app, config, { ai });
+  await registerAskRoutes(app, config, { ai, limiter });
   await registerPushRoutes(app, pushService);
   await registerStaticWebClient(app);
 
   wsHub.attach(app.server);
 
+  // Open sockets must be closed before the HTTP server can finish closing.
+  app.addHook('preClose', async () => {
+    await wsHub.close();
+  });
+
   app.addHook('onClose', async () => {
     commentaryService.stop();
     await simulator.stop();
-    await wsHub.close();
     if (redisBus) await redisBus.close();
   });
 

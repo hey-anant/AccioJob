@@ -75,6 +75,13 @@ export function verifyCommentaryLine(line: string, ball: BallEvent): boolean {
     }
   }
 
+  // Claims made in words must match the ball too.
+  if (/\bsix(es)?\b/i.test(cleaned) && ball.runsOffBat !== 6) return false;
+  if (/\bfour\b/i.test(cleaned) && ball.runsOffBat !== 4) return false;
+  if (!ball.isWicket && /\b(wicket|caught|stumped|lbw|run out|clean bowled)\b/i.test(cleaned)) {
+    return false;
+  }
+
   // Must reference batter or bowler so it is grounded in the ball
   const batterLast = ball.batter.split(' ').pop()?.toLowerCase() ?? '';
   const bowlerLast = ball.bowler.split(' ').pop()?.toLowerCase() ?? '';
@@ -106,8 +113,7 @@ export class CommentaryService {
 
     if (!this.ai.isEnabled) {
       const template = buildTemplateCommentary(ball);
-      this.cache.set(key, template);
-      void this.publishCommentary(ball, template);
+            void this.publishCommentary(ball, template);
       return;
     }
 
@@ -183,6 +189,7 @@ export class CommentaryService {
           ? candidate.trim()
           : buildTemplateCommentary(ball);
         this.cache.set(buildBallCacheKey(ball), finalLine);
+        if (this.cache.size > 5000) this.cache.delete(this.cache.keys().next().value!);
         await this.publishCommentary(ball, finalLine);
       }
     } finally {

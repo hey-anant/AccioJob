@@ -2,19 +2,7 @@
 
 @layer base {
   :root {
-    --bg: #0B1020;
-    --surface: #141B30;
-    --surface-elevated: #1B2440;
-    --border: rgba(244, 241, 232, 0.11);
-    --text: #F4F1E8;
-    --muted: #9AA3BD;
-    --accent: #C8F135;
-    --accent-ink: #0B1020;
-    --wicket: #FF5D5D;
-    --boundary: #8B7CFF;
-  }
-
-  html.theme-light {
+    color-scheme: light;
     --bg: #F6F4EC;
     --surface: #FFFFFF;
     --surface-elevated: #EFECE0;
@@ -25,6 +13,22 @@
     --accent-ink: #FFFFFF;
     --wicket: #B91C1C;
     --boundary: #4F46E5;
+    --extra: #92400E;
+  }
+
+  html.theme-dark {
+    color-scheme: dark;
+    --bg: #0B1020;
+    --surface: #141B30;
+    --surface-elevated: #1B2440;
+    --border: rgba(244, 241, 232, 0.11);
+    --text: #F4F1E8;
+    --muted: #9AA3BD;
+    --accent: #C8F135;
+    --accent-ink: #0B1020;
+    --wicket: #FF5D5D;
+    --boundary: #8B7CFF;
+    --extra: #FCD34D;
   }
 
   body {

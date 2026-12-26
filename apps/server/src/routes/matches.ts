@@ -33,7 +33,7 @@ export async function registerMatchRoutes(
     let since = 0;
     if (sinceRaw !== undefined && sinceRaw !== '') {
       const parsed = Number(sinceRaw);
-      if (!Number.isInteger(parsed) || parsed < 0) {
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 2_147_483_647) {
         return reply.code(400).send({ error: 'Invalid since parameter' });
       }
       since = parsed;

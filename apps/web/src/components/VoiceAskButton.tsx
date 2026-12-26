@@ -53,7 +53,7 @@ export function VoiceAskButton({
       type="button"
       onClick={startListening}
       aria-label={listening ? 'Listening for voice question' : 'Ask by voice'}
-      className={`min-h-[44px] min-w-[44px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+      className={`shrink-0 min-h-[44px] min-w-[44px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
         listening
           ? 'border-[var(--wicket)] bg-[var(--wicket)]/20 text-[var(--wicket)]'
           : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'

@@ -4,12 +4,21 @@ import * as webpushMod from 'web-push';
 import type { PushSubscription } from 'web-push';
 import { z } from 'zod';
 import type { AppConfig } from './config.js';
+import { prisma } from './db.js';
 
 const webpush =
   (webpushMod as unknown as { default?: typeof webpushMod }).default ?? webpushMod;
 
 const subscriptionSchema = z.object({
-  endpoint: z.string().url(),
+  // The server calls this URL, so refuse anything that could reach internal hosts.
+  endpoint: z.string().url().max(1000).refine((value) => {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname.includes('.') &&
+      !/^[\d.]+$|^\[|\.(local|internal)$/.test(url.hostname)
+    );
+  }, 'Unsupported push endpoint'),
   keys: z.object({
     p256dh: z.string().min(1),
     auth: z.string().min(1),
@@ -17,7 +26,6 @@ const subscriptionSchema = z.object({
 });
 
 export class PushNotificationService {
-  private subscriptions = new Map<string, PushSubscription>();
   private publicKey: string;
 
   constructor(config: AppConfig) {
@@ -43,16 +51,24 @@ export class PushNotificationService {
     return this.publicKey;
   }
 
-  subscribe(sub: PushSubscription): void {
-    this.subscriptions.set(sub.endpoint, sub);
+  /** Stored in the database so alerts survive restarts and work across instances. */
+  async subscribe(sub: PushSubscription): Promise<void> {
+    const keys = { p256dh: sub.keys.p256dh, auth: sub.keys.auth };
+    await prisma.pushSubscription.upsert({
+      where: { endpoint: sub.endpoint },
+      update: keys,
+      create: { endpoint: sub.endpoint, ...keys },
+    });
   }
 
-  unsubscribe(endpoint: string): void {
-    this.subscriptions.delete(endpoint);
+  async unsubscribe(endpoint: string): Promise<void> {
+    await prisma.pushSubscription.deleteMany({ where: { endpoint } });
   }
 
   async notifyWicket(ball: BallEvent): Promise<void> {
-    if (!ball.isWicket || this.subscriptions.size === 0) return;
+    if (!ball.isWicket) return;
+    const subscriptions = await prisma.pushSubscription.findMany({ take: 10_000 });
+    if (subscriptions.length === 0) return;
 
     const payload = JSON.stringify({
       title: `WICKET! ${ball.batter} is out`,
@@ -61,7 +77,8 @@ export class PushNotificationService {
     });
 
     await Promise.allSettled(
-      Array.from(this.subscriptions.entries()).map(async ([endpoint, sub]) => {
+      subscriptions.map(async ({ endpoint, p256dh, auth }) => {
+        const sub = { endpoint, keys: { p256dh, auth } };
         try {
           await webpush.sendNotification(sub, payload);
         } catch (err: unknown) {
@@ -70,7 +87,7 @@ export class PushNotificationService {
               ? (err as { statusCode?: number }).statusCode
               : undefined;
           if (status === 404 || status === 410) {
-            this.subscriptions.delete(endpoint);
+            await this.unsubscribe(endpoint);
           }
         }
       })
@@ -91,14 +108,14 @@ export async function registerPushRoutes(
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid push subscription' });
     }
-    pushService.subscribe(parsed.data);
+    await pushService.subscribe(parsed.data);
     return reply.code(201).send({ subscribed: true });
   });
 
   app.post('/api/push/unsubscribe', async (request, reply) => {
     const body = request.body as { endpoint?: string } | undefined;
-    if (body?.endpoint) {
-      pushService.unsubscribe(body.endpoint);
+    if (typeof body?.endpoint === 'string') {
+      await pushService.unsubscribe(body.endpoint);
     }
     return reply.code(200).send({ subscribed: false });
   });

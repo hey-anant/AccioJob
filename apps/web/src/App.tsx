@@ -14,8 +14,10 @@ import { PredictPanel } from './components/PredictPanel';
 import { PushAlertButton } from './components/PushAlertButton';
 import { ScorecardTable } from './components/ScorecardTable';
 import { Scoreboard, StickyMobileScore } from './components/Scoreboard';
+import { SideTabs } from './components/SideTabs';
 import { VoiceAskButton } from './components/VoiceAskButton';
 import { api } from './lib/api';
+import { resync } from './lib/resync';
 import { MatchWsClient } from './lib/wsClient';
 import { useMatchStore } from './store/useMatchStore';
 
@@ -30,8 +32,6 @@ export default function App() {
     connectionStatus,
     lastUpdatedAt,
     hydrateState,
-    setLeaderboard,
-    setChatMessages,
   } = useMatchStore();
 
   const [jumpTarget, setJumpTarget] = useState<{
@@ -42,7 +42,10 @@ export default function App() {
   const [desktopMainView, setDesktopMainView] = useState<'feed' | 'table'>('feed');
 
   useEffect(() => {
-    document.documentElement.classList.toggle('theme-light', theme === 'light');
+    document.documentElement.classList.toggle('theme-dark', theme === 'dark');
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', theme === 'dark' ? '#0B1020' : '#F6F4EC');
   }, [theme]);
 
   const stateQuery = useQuery({
@@ -53,12 +56,26 @@ export default function App() {
       return data;
     },
     retry: 2,
+    refetchOnWindowFocus: false,
   });
 
   useEffect(() => {
-    api.getLeaderboard(MATCH_ID).then((r) => setLeaderboard(r.leaderboard)).catch(() => {});
-    api.getChat(MATCH_ID).then((r) => setChatMessages(r.messages)).catch(() => {});
-  }, [setLeaderboard, setChatMessages]);
+    void resync(MATCH_ID);
+  }, []);
+
+  // Score my picks as soon as each over completes.
+  useEffect(() => {
+    useMatchStore.getState().settlePicks();
+  }, [snapshot]);
+
+  // Render one layout only, so panels, ids and announcements are never duplicated.
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1024px)');
+    const update = () => setDesktop(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     if (!stateQuery.isError || snapshot) return;
@@ -109,7 +126,8 @@ export default function App() {
         <ErrorRetryCard onRetry={() => void stateQuery.refetch()} />
       ) : snapshot ? (
         <main className="mx-auto max-w-7xl px-3 sm:px-6 py-4">
-          <div className="lg:hidden space-y-3">
+          {!desktop && (
+          <div className="space-y-3">
             {mobileTab === 'live' && (
               <>
                 <Scoreboard snapshot={snapshot} />
@@ -129,8 +147,11 @@ export default function App() {
             {mobileTab === 'table' && <ScorecardTable snapshot={snapshot} />}
           </div>
 
-          <div className="hidden lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
-            <div className="lg:col-span-5 space-y-4">
+          )}
+
+          {desktop && (
+          <div className="grid grid-cols-[minmax(0,1fr)_420px] gap-5 items-start">
+            <div className="min-w-0 space-y-4">
               <Scoreboard snapshot={snapshot} />
               <OverRail snapshot={snapshot} />
               <MomentumWorm snapshot={snapshot} onSelectOver={handleSelectOver} />
@@ -167,18 +188,20 @@ export default function App() {
               )}
             </div>
 
-            <div className="lg:col-span-4 space-y-4">
+            <div className="min-w-0 space-y-4">
               <PredictPanel matchId={MATCH_ID} snapshot={snapshot} />
-            </div>
-
-            <div className="lg:col-span-3 space-y-4">
-              <ChatPanel matchId={MATCH_ID} />
-              <AskPanel
-                matchId={MATCH_ID}
-                voiceButton={(onTranscript) => <VoiceAskButton onTranscript={onTranscript} />}
+              <SideTabs
+                chat={<ChatPanel matchId={MATCH_ID} />}
+                ask={
+                  <AskPanel
+                    matchId={MATCH_ID}
+                    voiceButton={(onTranscript) => <VoiceAskButton onTranscript={onTranscript} />}
+                  />
+                }
               />
             </div>
           </div>
+          )}
         </main>
       ) : null}
 

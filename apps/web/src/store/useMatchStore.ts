@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import {
   computeMatchState,
   stepMatchState,
+  scorePredictionBucket,
+  type PredictionBucket,
   type BallEvent,
   type MatchMeta,
   type MatchSnapshot,
@@ -51,6 +53,7 @@ interface MatchStoreState {
   summaries: SummaryItem[];
   myPredictions: Record<string, { bucket: string; points: number | null }>;
   highlightedOverKey: string | null;
+  panelError: boolean;
 
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
@@ -77,6 +80,27 @@ interface MatchStoreState {
   addSummary: (summary: SummaryItem) => void;
   recordMyPrediction: (key: string, bucket: string) => void;
   setHighlightedOverKey: (key: string | null) => void;
+  settlePicks: () => void;
+}
+
+type Picks = Record<string, { bucket: string; points: number | null }>;
+const picksKey = (userId: string) => `krikbuzz_picks_${userId}`;
+
+function loadPicks(userId?: string): Picks {
+  try {
+    return userId ? (JSON.parse(localStorage.getItem(picksKey(userId)) ?? '{}') as Picks) : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePicks(userId: string | undefined, picks: Picks): void {
+  try {
+    const recent = Object.fromEntries(Object.entries(picks).slice(-20));
+    if (userId) localStorage.setItem(picksKey(userId), JSON.stringify(recent));
+  } catch {
+    // Storage full or blocked: picks stay in memory
+  }
 }
 
 const savedAuth = loadSavedAuth();
@@ -98,8 +122,9 @@ export const useMatchStore = create<MatchStoreState>((set, get) => ({
   leaderboard: [],
   chatMessages: [],
   summaries: [],
-  myPredictions: {},
+  myPredictions: loadPicks(savedAuth.user?.id),
   highlightedOverKey: null,
+  panelError: false,
 
   setTheme: (theme) => {
     saveThemeStorage(theme);
@@ -110,7 +135,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => ({
 
   setAuth: (token, user) => {
     saveAuthStorage({ token, user });
-    set({ token, user, authModalOpen: false, authPromptReason: null });
+    set({ token, user, authModalOpen: false, authPromptReason: null, myPredictions: loadPicks(user.id) });
   },
 
   logout: () => {
@@ -181,7 +206,6 @@ export const useMatchStore = create<MatchStoreState>((set, get) => ({
       lastUpdatedAt: updatedAt,
       liveAnnouncement: describeBallAnnouncement(ball),
       summaries: isNewCycle ? [] : current.summaries,
-      myPredictions: isNewCycle ? {} : current.myPredictions,
     });
   },
 
@@ -196,7 +220,6 @@ export const useMatchStore = create<MatchStoreState>((set, get) => ({
       balls: [],
       lastSeq: Math.max(get().lastSeq, state.match.lastSeq),
       summaries: [],
-      myPredictions: {},
       lastUpdatedAt: new Date().toISOString(),
     }),
 
@@ -224,9 +247,33 @@ export const useMatchStore = create<MatchStoreState>((set, get) => ({
     }),
 
   recordMyPrediction: (key, bucket) =>
-    set((s) => ({
-      myPredictions: { ...s.myPredictions, [key]: { bucket, points: null } },
-    })),
+    set((s) => {
+      const myPredictions = { ...s.myPredictions, [key]: { bucket, points: null } };
+      savePicks(s.user?.id, myPredictions);
+      return { myPredictions };
+    }),
+
+  settlePicks: () =>
+    set((s) => {
+      if (!s.snapshot) return s;
+      const myPredictions = { ...s.myPredictions };
+      let changed = false;
+      for (const inn of s.snapshot.innings) {
+        for (const over of inn.overSummaries) {
+          const key = `${s.snapshot.match.cycle}-${inn.inningsNumber}-${over.over}`;
+          const pick = myPredictions[key];
+          if (!over.completed || !pick || pick.points !== null) continue;
+          myPredictions[key] = {
+            ...pick,
+            points: scorePredictionBucket(pick.bucket as PredictionBucket, over.runs),
+          };
+          changed = true;
+        }
+      }
+      if (!changed) return s;
+      savePicks(s.user?.id, myPredictions);
+      return { myPredictions };
+    }),
 
   setHighlightedOverKey: (highlightedOverKey) => set({ highlightedOverKey }),
 }));

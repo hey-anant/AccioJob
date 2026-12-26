@@ -10,6 +10,8 @@ export { InMemoryEventBus, type RealtimeBus, type RealtimeEnvelope } from './rea
 
 export const MAX_WS_BUFFERED_BYTES = 1024 * 1024;
 export const HEARTBEAT_INTERVAL_MS = 15_000;
+const REPLAY_PAGE = 200;
+const REPLAY_HIGH_WATER = 256 * 1024;
 
 interface WsClient {
   ws: WebSocket;
@@ -38,8 +40,12 @@ export class WsHub {
 
   attach(server: HttpServer): void {
     if (this.wss) return;
-    this.wss = new WebSocketServer({ server, path: '/ws' });
-    this.wss.on('connection', (ws, req) => void this.handleConnection(ws, req));
+    this.wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
+    this.wss.on('connection', (ws, req) => {
+      // Attach first: an unhandled 'error' event would crash the process.
+      ws.on('error', () => ws.terminate());
+      void this.handleConnection(ws, req).catch(() => ws.close(1011, 'Server error'));
+    });
     this.unsubscribeBus = this.bus.onMessage((env) => this.broadcast(env));
     this.heartbeatTimer = setInterval(
       () => this.runHeartbeat(),
@@ -84,6 +90,13 @@ export class WsHub {
       }
       if (envelope.seq !== undefined) {
         if (envelope.seq <= client.lastSentSeq) continue;
+        // A skipped seq (reordering or a pub/sub drop) is refilled from the database.
+        if (envelope.seq > client.lastSentSeq + 1) {
+          client.replaying = true;
+          client.buffer.push(envelope);
+          void this.catchUp(client);
+          continue;
+        }
         client.lastSentSeq = envelope.seq;
       }
       this.safeSend(client, envelope.payload);
@@ -135,6 +148,52 @@ export class WsHub {
     return true;
   }
 
+  /** Sends every stored ball after the client's cursor, then buffered live events. */
+  private async catchUp(client: WsClient): Promise<void> {
+    const { ws, matchId } = client;
+    try {
+      for (;;) {
+        for (;;) {
+          const rows = await prisma.ball.findMany({
+            where: { matchId, seq: { gt: client.lastSentSeq } },
+            orderBy: { seq: 'asc' },
+            take: REPLAY_PAGE,
+          });
+          for (const row of rows) {
+            // Long replays wait for the socket to drain instead of being cut off.
+            while (ws.readyState === WebSocket.OPEN && ws.bufferedAmount > REPLAY_HIGH_WATER) {
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            const payload = JSON.stringify({
+              type: 'ball',
+              ...toBallEvent(row),
+              replayed: true,
+              serverTs: row.createdAt.getTime(),
+            });
+            if (ws.readyState !== WebSocket.OPEN || !this.safeSend(client, payload)) return;
+            client.lastSentSeq = row.seq;
+          }
+          if (rows.length < REPLAY_PAGE) break;
+        }
+
+        client.buffer.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+        while (client.buffer.length > 0) {
+          const item = client.buffer.shift()!;
+          if (item.seq !== undefined) {
+            if (item.seq <= client.lastSentSeq) continue;
+            client.lastSentSeq = item.seq;
+          }
+          if (!this.safeSend(client, item.payload)) return;
+        }
+        client.replaying = false;
+        return;
+      }
+    } catch {
+      this.removeClient(matchId, client);
+      ws.close(1011, 'Replay failed');
+    }
+  }
+
   private async handleConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
     const parsedUrl = new URL(req.url ?? '/ws', 'http://localhost');
     const matchId = parsedUrl.searchParams.get('matchId') ?? 'demo';
@@ -147,7 +206,7 @@ export class WsHub {
         ws.close(1008, 'Invalid since query parameter');
         return;
       }
-      since = n;
+      since = Math.min(n, 2_147_483_647);
     }
 
     const match = await prisma.match.findUnique({ where: { id: matchId } });
@@ -161,7 +220,8 @@ export class WsHub {
       matchId,
       replaying: true,
       buffer: [],
-      lastSentSeq: since,
+      // A cursor ahead of the server (e.g. database reset) must not mute the client.
+      lastSentSeq: Math.min(since, match.lastSeq),
       alive: true,
     };
 
@@ -169,7 +229,6 @@ export class WsHub {
       client.alive = true;
     });
     ws.on('close', () => this.removeClient(matchId, client));
-    ws.on('error', () => this.removeClient(matchId, client));
 
     // 1. Subscribe first so live balls arriving during DB query are buffered
     let set = this.clientsByMatch.get(matchId);
@@ -179,46 +238,6 @@ export class WsHub {
     }
     set.add(client);
 
-    try {
-      // 2. Query and send missed balls after `since`
-      const missed = await prisma.ball.findMany({
-        where: { matchId, seq: { gt: since } },
-        orderBy: { seq: 'asc' },
-      });
-
-      for (const row of missed) {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        if (row.seq <= client.lastSentSeq) continue;
-        const ball = toBallEvent(row);
-        const payload = JSON.stringify({
-          type: 'ball',
-          ...ball,
-          replayed: true,
-          serverTs: row.createdAt.getTime(),
-        });
-        if (!this.safeSend(client, payload)) return;
-        client.lastSentSeq = row.seq;
-      }
-
-      // 3. Flush buffered live balls without duplicates
-      while (client.buffer.length > 0) {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        const item = client.buffer.shift()!;
-        if (item.seq !== undefined) {
-          if (item.seq <= client.lastSentSeq) continue;
-          client.lastSentSeq = item.seq;
-        }
-        if (!this.safeSend(client, item.payload)) return;
-      }
-
-      client.replaying = false;
-    } catch {
-      this.removeClient(matchId, client);
-      try {
-        ws.close(1011, 'Replay failed');
-      } catch {
-        ws.terminate();
-      }
-    }
+    await this.catchUp(client);
   }
 }

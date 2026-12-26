@@ -55,7 +55,7 @@ export function OverRail({ snapshot }: { snapshot: MatchSnapshot }) {
     <section
       aria-label={`Over ${over} rail`}
       key={pulseKey || 'rail'}
-      className={`relative overflow-hidden rounded-xl bg-[var(--surface)] border px-3 sm:px-4 py-3 transition-colors ${
+      className={`relative overflow-hidden rounded-[20px] bg-[var(--surface)] border px-3 sm:px-4 py-3 transition-colors ${
         pulseKind === 'wicket'
           ? 'border-[var(--wicket)] animate-wicket-flash'
           : 'border-[var(--border)]'
@@ -73,7 +73,7 @@ export function OverRail({ snapshot }: { snapshot: MatchSnapshot }) {
           Over {over} · {legalCount}/6 balls
         </span>
         <span className="font-score text-sm font-bold text-[var(--text)]">
-          {overRuns} runs this over
+          {overRuns} {overRuns === 1 ? 'run' : 'runs'} this over
         </span>
       </div>
 
@@ -87,16 +87,16 @@ export function OverRail({ snapshot }: { snapshot: MatchSnapshot }) {
           return (
             <div key={idx} className="flex flex-col items-center gap-1">
               <div
-                className={`w-full min-h-[44px] rounded-lg border flex items-center justify-center font-score text-lg sm:text-xl font-bold transition-colors ${
+                className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full border-2 flex items-center justify-center font-score text-lg sm:text-xl font-bold transition-colors ${
                   !b
                     ? 'border-dashed border-[var(--border)] bg-[var(--bg)]/40 text-[var(--muted)]/50'
                     : isWicket
-                    ? 'border-[var(--wicket)] bg-[var(--wicket)]/20 text-[var(--wicket)]'
+                    ? 'border-[var(--wicket)] bg-[var(--wicket)] text-[var(--surface)]'
                     : isBoundary
-                    ? 'border-[var(--boundary)] bg-[var(--boundary)]/20 text-[var(--boundary)]'
+                    ? 'border-[var(--boundary)] bg-[var(--boundary)] text-[var(--surface)]'
                     : isDot
                     ? 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)]'
-                    : 'border-[var(--accent)]/50 bg-[var(--accent)]/15 text-[var(--accent)]'
+                    : 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
                 }`}
                 aria-label={b ? `Ball ${idx + 1}: ${ballChipText(b)}` : `Ball ${idx + 1}: pending`}
               >
@@ -112,7 +112,7 @@ export function OverRail({ snapshot }: { snapshot: MatchSnapshot }) {
                       className={`px-1 rounded text-[10px] font-score font-bold leading-tight border ${
                         ex.isWicket
                           ? 'border-[var(--wicket)] text-[var(--wicket)] bg-[var(--wicket)]/15'
-                          : 'border-amber-400/50 text-amber-300 bg-amber-500/15'
+                          : 'border-[var(--extra)] text-[var(--extra)] bg-amber-500/15'
                       }`}
                     >
                       {ballChipText(ex)}

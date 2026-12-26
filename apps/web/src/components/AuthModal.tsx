@@ -108,6 +108,7 @@ export function AuthModal() {
                 id="auth-name"
                 type="text"
                 required
+                maxLength={80}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Your fan name"
@@ -140,6 +141,7 @@ export function AuthModal() {
               type="password"
               required
               minLength={6}
+              maxLength={128}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="At least 6 characters"

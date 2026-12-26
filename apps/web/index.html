@@ -3,7 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0B1020" />
+    <meta name="theme-color" content="#F6F4EC" />
+    <script>
+      // Apply a saved dark theme before first paint to avoid a flash.
+      try {
+        if (localStorage.getItem('krikbuzz_theme') === 'dark') document.documentElement.classList.add('theme-dark');
+      } catch {}
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>Krikbuzz Live — Floodlight Match Centre</title>
@@ -14,7 +20,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#0B1020] text-[#F4F1E8] antialiased">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

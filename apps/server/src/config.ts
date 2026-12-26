@@ -64,4 +64,11 @@ export function assertSafeProductionSecrets(config: AppConfig): void {
   if (INSECURE_PLACEHOLDERS.has(config.jwtSecret) || config.jwtSecret.length < 16) {
     throw new Error('JWT_SECRET must be set to a strong random value (min 16 chars) in production.');
   }
+  if (
+    INSECURE_PLACEHOLDERS.has(config.adminPassword) ||
+    config.adminPassword === 'AdminPass123!' ||
+    config.adminPassword.length < 10
+  ) {
+    throw new Error('ADMIN_PASSWORD must be set to a private value (min 10 chars) in production.');
+  }
 }

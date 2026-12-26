@@ -6,6 +6,7 @@ import type { AiProvider } from '../ai/provider.js';
 import { createAuthHooks } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { prisma } from '../db.js';
+import type { SlidingWindowLimiter } from '../rateLimit.js';
 import { toBallEvent, toMatchMeta } from '../simulator.js';
 
 const askSchema = z.object({
@@ -15,7 +16,7 @@ const askSchema = z.object({
 export async function registerAskRoutes(
   app: FastifyInstance,
   config: AppConfig,
-  deps: { ai: AiProvider }
+  deps: { ai: AiProvider; limiter: SlidingWindowLimiter }
 ) {
   const { requireAuth } = createAuthHooks(config);
 
@@ -35,6 +36,14 @@ export async function registerAskRoutes(
           error: 'Invalid question',
           details: parsed.error.flatten().fieldErrors,
         });
+      }
+
+      const rate = await deps.limiter.checkAndConsume(`ask:${request.authUser!.id}`, 20, 60_000);
+      if (!rate.allowed) {
+        return reply
+          .code(429)
+          .header('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)))
+          .send({ error: 'Too many questions, please wait a moment' });
       }
 
       const intent = await classifyAskIntent(parsed.data.question, deps.ai);

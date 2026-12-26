@@ -1,5 +1,6 @@
 import type { BallEvent, MatchMeta, MatchSnapshot } from '@krikbuzz/shared';
 import { api } from './api';
+import { resync } from './resync';
 import {
   useMatchStore,
   type ChatMessageItem,
@@ -27,11 +28,20 @@ export class MatchWsClient {
 
   start(): void {
     this.closedManually = false;
+    window.addEventListener('online', this.reconnectNow);
     this.connect();
   }
 
+  private reconnectNow = (): void => {
+    if (this.reconnectTimer === null) return;
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.connect();
+  };
+
   stop(): void {
     this.closedManually = true;
+    window.removeEventListener('online', this.reconnectNow);
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -44,6 +54,7 @@ export class MatchWsClient {
 
   private connect(): void {
     if (this.closedManually) return;
+    this.reconnectTimer = null;
     const store = useMatchStore.getState();
     store.setConnectionStatus(this.reconnectAttempt > 0 ? 'reconnecting' : 'reconnecting');
 
@@ -56,6 +67,7 @@ export class MatchWsClient {
     this.ws = ws;
 
     ws.onopen = () => {
+      if (this.reconnectAttempt > 0) void resync(this.matchId);
       this.reconnectAttempt = 0;
       useMatchStore.getState().setConnectionStatus('live');
     };

@@ -13,6 +13,9 @@ export class RedisRealtimeBus implements RealtimeBus {
     this.pub = new Redis(redisUrl, { maxRetriesPerRequest: 3 });
     this.sub = new Redis(redisUrl, { maxRetriesPerRequest: 3 });
 
+    this.pub.on('error', (err) => console.error('[Redis pub]', err.message));
+    this.sub.on('error', (err) => console.error('[Redis sub]', err.message));
+
     this.sub.on('message', (channel, raw) => {
       if (channel !== REDIS_CHANNEL) return;
       try {

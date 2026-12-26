@@ -155,8 +155,9 @@ export async function registerPredictionRoutes(
 
       try {
         const result = await prisma.$transaction(async (tx) => {
-          // Acquire same match row lock as simulator so late predictions cannot slip in
-          await tx.$queryRaw`SELECT id FROM matches WHERE id = ${id} FOR UPDATE`;
+          // Shared lock: fans don't queue behind each other, but the simulator's
+          // FOR UPDATE still excludes them, so late predictions cannot slip in.
+          await tx.$queryRaw`SELECT id FROM matches WHERE id = ${id} FOR SHARE`;
           const match = await tx.match.findUnique({ where: { id } });
           if (!match) {
             return { status: 404 as const, error: 'Match not found' };

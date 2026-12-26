@@ -24,13 +24,13 @@ export function Header({
   const statusMeta = {
     live: {
       label: 'Live',
-      dot: 'bg-[#C8F135]',
+      dot: 'bg-[var(--accent)]',
       text: 'text-[var(--accent)]',
     },
     reconnecting: {
       label: 'Reconnecting',
-      dot: 'bg-amber-400 animate-pulse',
-      text: 'text-amber-400',
+      dot: 'bg-[var(--extra)] animate-pulse',
+      text: 'text-[var(--extra)]',
     },
     offline: {
       label: 'Offline',

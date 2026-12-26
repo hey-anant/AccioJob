@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { hashPassword, signToken, toPublicUser, verifyPassword } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import { prisma } from '../db.js';
+import type { SlidingWindowLimiter } from '../rateLimit.js';
 
 const signupSchema = z.object({
   email: z.string().trim().email().max(254),
@@ -15,7 +16,11 @@ const loginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
-export async function registerAuthRoutes(app: FastifyInstance, config: AppConfig) {
+export async function registerAuthRoutes(
+  app: FastifyInstance,
+  config: AppConfig,
+  deps: { limiter: SlidingWindowLimiter }
+) {
   app.post('/api/auth/signup', async (request, reply) => {
     const parsed = signupSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -67,6 +72,14 @@ export async function registerAuthRoutes(app: FastifyInstance, config: AppConfig
     }
 
     const email = parsed.data.email.toLowerCase();
+    // Slows password guessing against one account from one address.
+    const rate = await deps.limiter.checkAndConsume(`login:${request.ip}:${email}`, 10, 60_000);
+    if (!rate.allowed) {
+      return reply
+        .code(429)
+        .header('Retry-After', String(Math.ceil(rate.retryAfterMs / 1000)))
+        .send({ error: 'Too many login attempts, please wait a minute' });
+    }
     const existing = await prisma.user.findUnique({ where: { email } });
     if (!existing) {
       return reply.code(401).send({ error: 'Invalid email or password' });

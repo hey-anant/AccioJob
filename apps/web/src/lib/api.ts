@@ -11,6 +11,7 @@ import type {
   LeaderboardEntry,
   SummaryItem,
 } from '../store/useMatchStore';
+import { useMatchStore } from '../store/useMatchStore';
 
 export class ApiError extends Error {
   constructor(
@@ -45,6 +46,12 @@ async function apiRequest<T>(
 
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
+    // An expired or revoked token: sign out and ask the fan to sign in again.
+    if (res.status === 401 && options.token) {
+      const store = useMatchStore.getState();
+      store.logout();
+      store.openAuthModal('Your session expired. Please sign in again.');
+    }
     throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`);
   }
   return data as T;

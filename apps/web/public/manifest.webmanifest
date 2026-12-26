@@ -4,8 +4,8 @@
   "description": "Mobile-first real-time cricket match centre with Over Rail, predictions, chat, and grounded AI.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0B1020",
-  "theme_color": "#0B1020",
+  "background_color": "#F6F4EC",
+  "theme_color": "#F6F4EC",
   "icons": [
     {
       "src": "/icon.svg",

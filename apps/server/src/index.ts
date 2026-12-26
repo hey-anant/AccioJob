@@ -12,7 +12,10 @@ async function main() {
   await app.listen({ port: config.port, host: '0.0.0.0' });
   app.log.info(`Krikbuzz Live server listening on 0.0.0.0:${config.port}`);
 
+  let closing = false;
   const shutdown = async () => {
+    if (closing) return;
+    closing = true;
     await app.close();
     await prisma.$disconnect();
     process.exit(0);

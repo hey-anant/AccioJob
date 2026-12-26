@@ -42,7 +42,7 @@ export function signToken(user: PublicUser, config: AppConfig): string {
 
 export function verifyToken(token: string, config: AppConfig): JwtClaims | null {
   try {
-    const decoded = jwt.verify(token, config.jwtSecret) as JwtClaims;
+    const decoded = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as JwtClaims;
     if (!decoded || typeof decoded.sub !== 'string') return null;
     return decoded;
   } catch {
