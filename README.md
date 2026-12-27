@@ -1,78 +1,97 @@
 # Krikbuzz Live
 
-A real-time cricket match centre that works on mobile and desktop. A live demo match runs automatically every 2.5 seconds with live scores, over predictions, fan chat, and safe AI commentary.
+A real-time cricket match centre with a live scoreboard, ball-by-ball feed, over predictions, fan chat and "Ask the match".
 
----
+**Live demo:** https://krikbuzz-jefp.onrender.com
 
-## What Is Inside
+## Demo admin (for evaluation)
 
-| Folder | What It Does |
-| --- | --- |
-| `packages/shared` | Pure cricket scoring rules, over math, and fictional team rosters |
-| `apps/server` | Fastify API, WebSocket live hub, match simulator, AI guards, and tests |
-| `apps/web` | React + Tailwind UI ("Floodlight" dark/light mode), PWA, and WebSocket client |
+- **Email:** `admin@krikbuzz.live`
+- **Password:** `anant@admin`
 
-### Main Features
-- **Live Score & Over Rail**: Big tabular score numbers, 6-ball over slots, extra pips (wide / no-ball), boundary sweep, and wicket flash.
-- **Momentum Worm**: Runs-per-over chart. Tap any over point to jump straight to that over in the feed.
-- **Over Predictions & Leaderboard**: Guess runs in the next over (`0-5`, `6-10`, `11+`). Locks as soon as the first ball of that over arrives.
-- **Moderated Fan Chat**: Max 5 messages per 10 seconds per user. Blocks abuse in English, Hindi, and Hinglish.
-- **Safe Free AI**: Uses only free-tier Gemini or Groq models (or works with zero AI keys using built-in templates). AI never invents scores or numbers.
+This account exists only for this assessment. Fans can create their own accounts with Sign up.
 
----
+To test the admin-only endpoint:
 
-## Quick Start
+1. `POST /api/auth/login` with the email and password above.
+2. Send `POST /api/matches/demo/simulate` with `Authorization: Bearer <token>`. An empty body bowls one ball; `{"action":"pause"}`, `resume` and `restart` also work.
 
-### 1. Create your `.env` file
-```bash
-cp .env.example .env
+## Features
+
+- Live score over WebSockets, with missed balls replayed after reconnecting
+- Predict the runs in the next over (0-5, 6-10, 11+): 10 points exact, 3 adjacent
+- Moderated fan chat, limited to 5 messages per 10 seconds
+- AI commentary and questions answered from stored match data
+- Fan and admin roles, light and dark themes, wicket alerts
+
+## Tech stack
+
+React, Vite, Fastify, WebSocket (`ws`), PostgreSQL, Prisma, Redis (optional), Gemini or Groq.
+
 ```
-Open `.env` and set strong values for `JWT_SECRET` and `ADMIN_PASSWORD`.
-If you want AI enabled, set:
-- `AI_PROVIDER=gemini` (or `groq`, or `none`)
-- `AI_MODEL=gemini-3.5-flash-lite` (only free-tier models are allowed)
-- `AI_API_KEY=<your key>`
-
-### 2. Start PostgreSQL and Redis
-```bash
-# If your Docker CLI uses desktop-linux context, add DOCKER_HOST=unix:///var/run/docker.sock
-DOCKER_HOST=unix:///var/run/docker.sock docker compose up -d postgres redis --wait
+apps/web         React client
+apps/server      API, WebSocket hub, match simulator
+packages/shared  Scoring rules used by both
 ```
 
-### 3. Install, Migrate, Build & Run
+## Run locally
+
+Requires Node.js 20+ and Docker.
+
+1. Copy `.env.example` to `.env` and fill in the values.
+2. Create `apps/server/.env` containing only `DATABASE_URL`.
+3. Run:
+
 ```bash
+docker compose up -d postgres
 npm install
-npm run prisma:generate
-DATABASE_URL=postgresql://krikbuzz:krikbuzz@localhost:5433/krikbuzz?schema=public npx prisma migrate deploy --schema=apps/server/prisma/schema.prisma
-npm run build
-npm start
+npm run build -w @krikbuzz/shared
+npm run prisma:generate -w @krikbuzz/server
+npm run prisma:migrate -w @krikbuzz/server
+npm run build -w @krikbuzz/web
+npm run build -w @krikbuzz/server
+npm start -w @krikbuzz/server
 ```
-Open `http://localhost:8080`.
 
----
+Open http://localhost:8080.
 
-## Run Two Instances With Docker (Scale Test)
+## Environment variables
 
-Runs 2 app servers behind Nginx, sharing live events and chat limits through Redis:
+| Name | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection (Supabase: session pooler, port 5432) |
+| `JWT_SECRET` | Random string, 32+ characters |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Admin account created on startup |
+| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | `gemini`, `groq` or `none` |
+| `REDIS_URL` | Only needed for more than one server instance |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Wicket alerts |
+| `NODE_ENV`, `PORT` | `production` when deployed; default port 8080 |
+
+## API
+
+| Method | Path |
+|---|---|
+| GET | `/api/health` |
+| POST | `/api/auth/signup`, `/api/auth/login` |
+| GET | `/api/matches`, `/api/matches/:id/balls?since=<seq>` |
+| GET | `/api/matches/:id/leaderboard` |
+| POST | `/api/matches/:id/predictions`, `/api/matches/:id/chat`, `/api/matches/:id/ask` |
+| POST | `/api/matches/:id/simulate` (admin only) |
+| WS | `/ws?matchId=demo&since=<seq>` |
+
+## Tests
+
+Use a local database, not the live one. One test needs Redis on port 6380.
+
 ```bash
-DOCKER_HOST=unix:///var/run/docker.sock docker compose --profile scale up -d --build
+docker run -d -p 6380:6379 redis:7-alpine
+npm test -w @krikbuzz/server -- --no-file-parallelism
+npx tsx apps/server/scripts/loadtest.ts http://127.0.0.1:8080
 ```
 
----
+## Known limitations
 
-## Run Tests
+- Over 1 of the first innings in a new match cycle cannot be predicted.
+- Wicket alerts are not yet confirmed working on the live deployment.
 
-```bash
-# Unit tests (no database needed)
-npm run test:unit
-
-# All unit + API contract tests (needs Postgres & Redis running)
-npm test
-
-# 50-client WebSocket load test (against running server on port 8080)
-npm run loadtest
-```
-
----
-
-
+See [WALKTHROUGH.md](WALKTHROUGH.md) for design decisions.
