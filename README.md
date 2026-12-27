@@ -2,7 +2,7 @@
 
 A real-time cricket match centre with a live scoreboard, ball-by-ball feed, over predictions, fan chat and "Ask the match".
 
-**Live demo:** https://krikbuzz-jefp.onrender.com
+**Live demo:** https://krikbuzz-jefp.onrender.com/
 
 ## Demo admin (for evaluation)
 
