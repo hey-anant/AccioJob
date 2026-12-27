@@ -11,6 +11,32 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return out;
 }
 
+/** Subscribes with the server's current key, replacing an outdated subscription. */
+async function syncSubscription(reg: ServiceWorkerRegistration): Promise<boolean> {
+  const keyRes = await fetch('/api/push/vapid-public-key');
+  if (!keyRes.ok) return false;
+  const { publicKey } = (await keyRes.json()) as { publicKey: string };
+  const key = urlBase64ToUint8Array(publicKey);
+
+  let sub = await reg.pushManager.getSubscription();
+  const current = sub?.options.applicationServerKey;
+  if (sub && current && new Uint8Array(current).join() !== key.join()) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  sub ??= await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: key as unknown as BufferSource,
+  });
+
+  const saved = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sub.toJSON()),
+  });
+  return saved.ok;
+}
+
 export function PushAlertButton() {
   const [supported, setSupported] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
@@ -26,8 +52,12 @@ export function PushAlertButton() {
     if (!ok) return;
 
     navigator.serviceWorker.ready
-      .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setSubscribed(Boolean(sub)))
+      .then(async (reg) => {
+        // "On" only once the server has confirmed it holds a current subscription.
+        if (await reg.pushManager.getSubscription()) {
+          setSubscribed(await syncSubscription(reg));
+        }
+      })
       .catch(() => {});
   }, []);
 
@@ -53,23 +83,7 @@ export function PushAlertButton() {
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') return;
 
-      const keyRes = await fetch('/api/push/vapid-public-key');
-      const { publicKey } = (await keyRes.json()) as { publicKey: string };
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource,
-      });
-
-      const saved = await fetch('/api/push/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(sub.toJSON()),
-      });
-      if (!saved.ok) {
-        await sub.unsubscribe();
-        return;
-      }
-      setSubscribed(true);
+      setSubscribed(await syncSubscription(reg));
     } catch {
       // Ignore unsupported/blocked push environments
     } finally {

@@ -68,7 +68,11 @@ export class PushNotificationService {
   async notifyWicket(ball: BallEvent): Promise<void> {
     if (!ball.isWicket) return;
     const subscriptions = await prisma.pushSubscription.findMany({ take: 10_000 });
-    if (subscriptions.length === 0) return;
+    if (subscriptions.length === 0) {
+      console.log('[push] wicket, but no subscriptions are saved');
+      return;
+    }
+    const failures: Array<number | string> = [];
 
     const payload = JSON.stringify({
       title: `WICKET! ${ball.batter} is out`,
@@ -86,11 +90,17 @@ export class PushNotificationService {
             typeof err === 'object' && err !== null && 'statusCode' in err
               ? (err as { statusCode?: number }).statusCode
               : undefined;
-          if (status === 404 || status === 410) {
+          failures.push(status ?? String(err));
+          // 403 means the subscription was made with different VAPID keys.
+          if (status === 403 || status === 404 || status === 410) {
             await this.unsubscribe(endpoint);
           }
         }
       })
+    );
+    console.log(
+      `[push] wicket: sent ${subscriptions.length - failures.length}/${subscriptions.length}` +
+        (failures.length ? `, failed: ${failures.slice(0, 5).join(', ')}` : '')
     );
   }
 }
